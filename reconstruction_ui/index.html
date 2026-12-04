@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="console-token" content="__CONSOLE_TOKEN__">
+  <title>场景重建工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="m16 4 11 6.2v11.6L16 28 5 21.8V10.2L16 4Z M5 10.2l11 6.3 11-6.3 M16 16.5V28 M10.5 7.1l11 6.3v6.7"/></svg></span>
+        <div><strong>场景重建工作台</strong><small>VGGT + FastGS</small></div>
+      </div>
+      <button id="new-job" class="button primary"><span aria-hidden="true">＋</span> 新建任务</button>
+      <div class="rail-label"><span id="record-list-label">重建记录</span><span id="project-count" class="count">0</span></div>
+      <nav id="project-list" class="project-list" aria-label="重建记录"></nav>
+      <button id="toggle-archive" class="button secondary archive-toggle" type="button" hidden>已移除记录</button>
+      <footer class="rail-bottom">
+        <span class="indicator"></span>
+        <div>本机工作台<small>ROS 2 Jazzy · 离线重建</small></div>
+      </footer>
+    </aside>
+    <main>
+      <header class="topbar">
+        <span>工作空间 <span class="slash">/</span> <strong>场景重建</strong></span>
+        <span id="connection" class="connection" role="status"><i class="indicator"></i> 正在连接</span>
+      </header>
+      <p id="empty-records" class="workspace hint" hidden>暂无重建记录</p>
+      <div class="workspace" id="record-workspace">
+        <section class="heading" aria-labelledby="project-title">
+          <div>
+            <div class="heading-meta"><span id="project-source">历史验收</span><span id="task-date"></span></div>
+            <h1 id="project-title">场景重建</h1>
+          </div>
+          <div class="heading-actions">
+            <span id="project-state" class="status"></span>
+            <button class="button secondary" id="stop-job" hidden>停止任务</button>
+            <button class="button secondary" id="archive-record" type="button" hidden>移出列表</button>
+          </div>
+        </section>
+        <p id="job-error" class="error" role="alert" hidden></p>
+
+        <section class="panel pipeline" aria-labelledby="pipeline-title">
+          <div class="panel-heading">
+            <h2 id="pipeline-title">重建流程</h2>
+            <span id="pipeline-info" class="hint"></span>
+          </div>
+          <ol class="steps" id="steps"></ol>
+        </section>
+
+        <details class="panel live-panel" id="live-panel" hidden>
+          <summary>
+            <span><strong>重建过程</strong><small id="live-status">等待输入</small></span>
+            <span class="metric-chip" id="live-stage"></span>
+          </summary>
+          <div class="live-body">
+            <div class="live-pictures" id="live-pictures" hidden>
+              <figure><figcaption id="live-left-label">参考输入</figcaption><img id="live-input" alt="当前预览对应的输入帧"></figure>
+              <figure id="live-render-box" hidden><figcaption id="live-right-label">重建预览</figcaption><img id="live-render" alt="当前阶段的重建图像"></figure>
+            </div>
+            <p class="empty-view" id="live-empty">等待解码和预处理图像</p>
+            <div class="live-inputs frame-list" id="live-inputs" hidden aria-label="输入图像"></div>
+            <div class="live-controls" id="live-controls" hidden>
+              <span class="hint" id="live-frame"></span>
+              <input id="live-timeline" type="range" min="0" max="0" value="0" aria-label="选择一个训练迭代预览">
+              <button class="button secondary" type="button" id="live-follow">跟随进度</button>
+            </div>
+          </div>
+        </details>
+
+        <section class="stats" id="stats" aria-label="重建指标"></section>
+
+        <div class="results-grid">
+          <section class="panel comparison" aria-labelledby="compare-title">
+            <div class="panel-heading">
+              <div><h2 id="compare-title">留出视角对比</h2><p class="hint" id="compare-hint">拖动分隔线切换视图</p></div>
+              <div class="comparison-options">
+                <select id="compare-variant" aria-label="选择对比方式" hidden></select>
+                <span id="frame-score" class="metric-chip" hidden></span>
+              </div>
+            </div>
+            <div id="compare-empty" class="empty-view" hidden>留出帧渲染将在重建后显示</div>
+            <div id="compare-ready" hidden>
+              <div class="compare-view" id="compare-view">
+                <img id="reference-photo" alt="留出帧参考原图">
+                <img id="render-photo" alt="同一留出视角的 FastGS 渲染">
+                <div class="image-label left-label" id="compare-left-label">评测参考图</div>
+                <div class="image-label right-label" id="compare-right-label">FastGS 渲染</div>
+                <div class="compare-line"><span>‹ ›</span></div>
+                <input id="wipe" class="wipe" type="range" min="0" max="100" value="50" aria-label="调节原图和渲染的分隔位置">
+              </div>
+              <div id="frame-list" class="frame-list" aria-label="选择留出帧"></div>
+            </div>
+          </section>
+
+          <div class="right-column">
+            <section class="panel repair-panel" id="repair-panel" aria-labelledby="repair-title" hidden>
+              <div class="panel-heading"><div><h2 id="repair-title">Difix 修复</h2><p class="hint" id="repair-status" role="status"></p></div></div>
+              <form id="repair-form" class="repair-form">
+                <select name="mode" aria-label="Difix 修复方式">
+                  <option value="full">整帧修复</option>
+                  <option value="selected">选区修复</option>
+                  <option value="both">两种都生成</option>
+                </select>
+                <button class="button secondary" type="submit">运行 Difix</button>
+              </form>
+              <progress id="repair-progress" max="1" value="0" aria-label="Difix 修复进度" hidden></progress>
+              <p class="hint" id="repair-metrics" hidden></p>
+            </section>
+            <section class="panel repair-panel" id="refine-panel" aria-labelledby="refine-title" hidden>
+              <div class="panel-heading">
+                <div><h2 id="refine-title">Difix 三维优化</h2><p class="hint" id="refine-status" role="status"></p></div>
+              </div>
+              <form id="refine-form" class="repair-form refine-form">
+                <label>修复方式
+                  <select name="mode"><option value="selected">选区修复</option><option value="full">整帧修复</option></select>
+                </label>
+                <label>新视角数<input type="number" name="views" min="2" max="32" value="12" required></label>
+                <label>优化步数<input type="number" name="steps" min="3" max="3000" value="600" required></label>
+                <button class="button secondary" type="submit">优化三维模型</button>
+              </form>
+              <progress id="refine-progress" max="1" value="0" aria-label="三维优化进度" hidden></progress>
+              <p class="hint" id="refine-metrics" hidden></p>
+              <div class="refine-actions"><button type="button" class="button secondary viewer-button" id="refine-viewer" hidden>在 SIBR 查看优化后模型 ↗</button></div>
+            </section>
+            <section class="panel track" aria-labelledby="track-title">
+              <div class="panel-heading">
+                <div><h2 id="track-title">相机轨迹</h2><p class="hint">VGGT 相对坐标 · 俯视投影</p></div>
+                <span id="track-count" class="metric-chip" hidden></span>
+              </div>
+              <div id="track-empty" class="empty-view">轨迹将在重建后显示</div>
+              <svg id="track-plot" viewBox="0 0 330 166" role="img" aria-label="训练与留出相机的俯视路径" hidden></svg>
+              <div class="track-legend" id="track-legend" hidden>
+                <span><i></i>训练机位</span><span class="holdout-key"><i></i>留出机位</span>
+              </div>
+            </section>
+
+            <section class="panel outputs" aria-labelledby="outputs-title">
+              <div class="panel-heading"><h2 id="outputs-title">输出文件</h2></div>
+              <div id="output-list" class="output-list"></div>
+            </section>
+          </div>
+        </div>
+        <section class="panel logs" aria-labelledby="logs-title">
+          <div class="panel-heading">
+            <div><h2 id="logs-title">运行日志</h2><p class="hint">点击流程阶段切换日志</p></div>
+            <span id="log-stage" class="metric-chip"></span>
+          </div>
+          <pre id="log-output" tabindex="0"></pre>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="job-dialog" aria-labelledby="dialog-title">
+    <form id="job-form">
+      <header class="dialog-heading"><h2 id="dialog-title">新建任务</h2><button class="icon-button" id="close-dialog" type="button" aria-label="关闭">×</button></header>
+      <fieldset class="input-modes">
+        <legend>输入方式</legend>
+        <label><input type="radio" name="mode" value="bag" checked><span>录包回放</span></label>
+        <label><input type="radio" name="mode" value="images"><span>图像序列</span></label>
+        <label><input type="radio" name="mode" value="video"><span>视频文件</span></label>
+        <label><input type="radio" name="mode" value="record"><span>录制相机</span></label>
+      </fieldset>
+      <div class="fields">
+        <label class="full">任务名称<input name="title" required maxlength="80" placeholder="例如 白天急转弯复测"></label>
+        <label class="full" data-modes="bag">ROS 2 录包目录<input name="bag" required placeholder="/data/.../bag"></label>
+        <label class="full" data-modes="images">图像目录<input name="images" required placeholder="/data/.../images"></label>
+        <label class="full" data-modes="images">时间戳 CSV<input name="timestamps" required placeholder="/data/.../timestamps.csv"></label>
+        <label class="full" data-modes="video">视频文件路径<input name="video" required placeholder="/data/.../clip.mp4"></label>
+        <label data-modes="bag record">图像话题<input name="imageTopic" required value="/visible/image_raw/compressed"></label>
+        <label data-modes="bag record">标定话题<input name="infoTopic" required value="/visible/camera_info"></label>
+        <label class="full" data-modes="bag images video">标定文件（可选）<input name="calibration" placeholder="/data/.../calibration.yaml"></label>
+        <label class="full" data-modes="bag">固定抽帧清单（可选）<input name="selection" placeholder="/data/.../timestamps.csv"></label>
+        <label data-modes="bag video">起始秒数<input name="start" type="number" value="0" min="0" max="86400" step="any" required></label>
+        <label data-modes="bag video">时长（秒）<input name="duration" type="number" value="20" min=".2" max="600" step="any" required></label>
+        <label data-modes="bag video">采样帧率<input name="fps" type="number" value="1.5" min=".1" max="60" step="any" required></label>
+        <label class="check-box" data-modes="bag video"><input type="checkbox" name="sourceOnly"> 只导出图像和时间戳</label>
+        <label data-modes="bag images video" data-training>FastGS 迭代数<input name="iterations" type="number" value="30000" min="1" max="1000000" required></label>
+        <label data-modes="bag images video" data-training>每 N 帧留出一帧<input name="holdout" type="number" value="5" min="2" max="1000000" required></label>
+        <label class="full" data-modes="bag images video" data-training>重建分辨率（长边上限）
+          <select name="longEdge">
+            <option value="518">518 px · 快速</option>
+            <option value="896" selected>896 px · 清晰</option>
+            <option value="1280">1280 px · 高细节</option>
+          </select>
+        </label>
+        <label class="full" data-modes="bag images video" data-training>Difix 后处理
+          <select name="difix">
+            <option value="none">关闭</option>
+            <option value="full">整帧修复</option>
+            <option value="selected">选区修复</option>
+            <option value="both">两种都生成</option>
+          </select>
+        </label>
+      </div>
+      <p id="mode-hint" class="hint"></p>
+      <p class="error" id="form-error" role="alert" hidden></p>
+      <footer class="dialog-actions">
+        <button class="button secondary" type="button" id="cancel-dialog">取消</button>
+        <button class="button primary" type="submit" id="submit-job">开始重建</button>
+      </footer>
+    </form>
+  </dialog>
+</body>
+</html>
