@@ -1,0 +1,20 @@
+diff --git a/scene/gaussian_model.py b/scene/gaussian_model.py
+index ec4b440..d650ba4 100755
+--- a/scene/gaussian_model.py
++++ b/scene/gaussian_model.py
+@@ -22,7 +22,7 @@ from utils.graphics_utils import BasicPointCloud
+ from utils.general_utils import strip_symmetric, build_scaling_rotation
+ 
+ try:
+-    from diff_gaussian_rasterization import SparseGaussianAdam
++    from diff_gaussian_rasterization_fastgs import SparseGaussianAdam
+ except:
+     pass
+ 
+@@ -537,4 +537,4 @@ class GaussianModel:
+         prune_mask = (self.get_opacity < min_opacity).squeeze() 
+         scores_mask = pruning_score > 0.9
+         final_prune = torch.logical_or(prune_mask, scores_mask)
+-        self.prune_points(final_prune)
+\ No newline at end of file
++        self.prune_points(final_prune)

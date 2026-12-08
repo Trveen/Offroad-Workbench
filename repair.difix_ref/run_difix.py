@@ -1,4 +1,5 @@
 import argparse
+import sys
 import time
 from pathlib import Path
 
@@ -6,10 +7,15 @@ import cv2
 import numpy as np
 from PIL import Image
 import torch
-from pipeline_difix import DifixPipeline
 
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent))
+from workbench_config import DIFIX_REPO, DIFIX_RUNTIME, DIFIX_WEIGHTS
+
+sys.path[:0] = [str(DIFIX_RUNTIME), str(DIFIX_REPO / 'src')]
+from pipeline_difix import DifixPipeline
+
 INPUT = ROOT.parent / 'run.fastgs_sds'
 PAIRS = INPUT / 'model/train/ours_30000'
 VIDEO = INPUT / 'daylight-tight-turn-input-vs-fastgs-sds.mp4'
@@ -84,7 +90,7 @@ def load_pipeline():
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
     pipe = DifixPipeline.from_pretrained(
-        str(ROOT / 'weights'), local_files_only=True, trust_remote_code=True,
+        str(DIFIX_WEIGHTS), local_files_only=True, trust_remote_code=True,
         torch_dtype=torch.float32, use_safetensors=True,
     ).to('cuda')
     pipe.set_progress_bar_config(disable=True)

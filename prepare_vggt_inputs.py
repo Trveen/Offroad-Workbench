@@ -3,14 +3,10 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-import sys
 
 from PIL import Image
+from workbench_config import FRAME_ROOT
 
-EXPERIMENTS = Path(__file__).resolve().parents[1]
-FRAME_ROOT = (
-    EXPERIMENTS.parent / "datasets" / "custom" / "offroad_3dgs_clips_20261124" / "frames_3dgs"
-)
 CLIP = "01-daylight-tight-turn"
 RATE = "1.5fps"
 SIZE = (518, 294)
@@ -46,8 +42,8 @@ def prepare_frames(run):
 
 
 def prepare_geometry(run):
-    sys.path.insert(0, str(EXPERIMENTS / "garden_dj_vggt_sds_smoke"))
-    from prepare_scene import vggt_run, write_sparse_model
+    import vggt_run
+    from prepare_scene import write_sparse_model
 
     sparse = run / "scene" / "sparse" / "0"
     sparse.mkdir(parents=True)

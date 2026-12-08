@@ -11,15 +11,13 @@ import sys
 from time import perf_counter
 
 from reconstruction_progress import publish_initialization
+from workbench_config import FASTGS_REPO as FASTGS, FASTGS_PYTHON, VGGT_PYTHON, VGGT_WEIGHTS
 
 ROOT = Path(__file__).resolve().parent
-WORKSPACE = ROOT.parents[1]
-FASTGS = WORKSPACE / "algorithms/fastgs/repositories/FastGS"
-VGGT_PY = WORKSPACE / "algorithms/vggt/environment/bin/python"
-FASTGS_PY = Path.home() / "ipc2-envs/mamgs/bin/python"
 VGGT_LONG_EDGE = 518
 VGGT_PIXEL_BUDGET = 518 * 294
 VGGT_PATCH = 14
+ACCEPTANCE_IMAGE_SIZE = (518, 294)
 
 
 def write_json(path, value):
@@ -38,6 +36,8 @@ def image_sizes(source, long_edge):
 def prepare(args, run):
     from PIL import Image
 
+    acceptance = getattr(args, "acceptance_20261201", False)
+    resample = Image.Resampling.BICUBIC if acceptance else Image.Resampling.LANCZOS
     with args.timestamps.open(newline="", encoding="utf-8-sig") as stream:
         reader = csv.DictReader(stream)
         if not {"filename", "timestamp_ns"}.issubset(reader.fieldnames or []):
@@ -74,7 +74,10 @@ def prepare(args, run):
             image = original.convert("RGB")
         if image_shape is None:
             image_shape = image.size
-            render_size, vggt_size = image_sizes(image_shape, getattr(args, "long_edge", VGGT_LONG_EDGE))
+            if acceptance:
+                render_size = vggt_size = ACCEPTANCE_IMAGE_SIZE
+            else:
+                render_size, vggt_size = image_sizes(image_shape, getattr(args, "long_edge", VGGT_LONG_EDGE))
             if render_size == vggt_size:
                 proxy_dir.symlink_to("scene/images", target_is_directory=True)
             else:
@@ -85,7 +88,7 @@ def prepare(args, run):
             raise ValueError(f"Mixed image dimensions: {source}")
         if rectify is not None:
             image = rectify(image)
-        image.resize(render_size, Image.Resampling.LANCZOS).save(image_dirs[split] / name)
+        image.resize(render_size, resample).save(image_dirs[split] / name)
         if split == "train" and render_size != vggt_size:
             image.resize(vggt_size, Image.Resampling.LANCZOS).save(proxy_dir / name)
         record = {
@@ -141,8 +144,8 @@ def make_rectifier(calibration, size):
 def geometry(run):
     import numpy as np
 
-    sys.path.insert(0, str(ROOT.parent / "garden_dj_vggt_sds_smoke"))
-    from prepare_scene import vggt_run, write_sparse_model
+    import vggt_run
+    from prepare_scene import write_sparse_model
 
     manifest = json.loads((run / "inputs.json").read_text())
     count = len(manifest["records"])
@@ -264,6 +267,14 @@ def evaluate(run, iteration):
 def run_pipeline(args):
     if args.holdout_every < 2 or args.iterations < 1:
         raise ValueError("Expected --holdout-every >= 2 and --iterations >= 1")
+    for setting, path in (
+        ("WORKBENCH_VGGT_PYTHON", VGGT_PYTHON),
+        ("WORKBENCH_VGGT_WEIGHTS", VGGT_WEIGHTS),
+        ("WORKBENCH_FASTGS_PYTHON", FASTGS_PYTHON),
+        ("WORKBENCH_FASTGS_REPO", FASTGS / "render.py"),
+    ):
+        if not path.is_file():
+            raise FileNotFoundError(f"{setting}: {path}. See SETUP.md.")
     run = args.output.resolve()
     run.mkdir(parents=True)
     start = perf_counter()
@@ -281,21 +292,21 @@ def run_pipeline(args):
         wall[name] = perf_counter() - started
     train, held = prepare(args, run)
     wall["prepare"] = perf_counter() - start
-    geometry_command = [VGGT_PY, __file__, "_geometry", run]
+    geometry_command = [VGGT_PYTHON, __file__, "_geometry", run]
     if args.live_preview:
         geometry_command.append("--live-preview")
     stage("vggt", geometry_command)
     model = run / "model"
-    command = [FASTGS_PY, ROOT / "train_fastgs.py", "-s", run / "scene", "-m", model,
+    command = [FASTGS_PYTHON, ROOT / "train_fastgs.py", "-s", run / "scene", "-m", model,
                "--iterations", str(args.iterations)]
     if args.live_preview:
         command += ["--preview-dir", run / "progress"]
     stage("train", command, FASTGS)
-    stage("render", [FASTGS_PY, FASTGS / "render.py", "-m", model, "--iteration", str(args.iterations), "--skip_test"], FASTGS)
+    stage("render", [FASTGS_PYTHON, FASTGS / "render.py", "-m", model, "--iteration", str(args.iterations), "--skip_test"], FASTGS)
     for name in ("renders", "gt"):
         if len(list((model / f"train/ours_{args.iterations}" / name).glob("*.png"))) != train:
             raise RuntimeError(f"Incomplete training preview export: {name}")
-    stage("evaluate", [FASTGS_PY, __file__, "_evaluate", run, str(args.iterations)], FASTGS)
+    stage("evaluate", [FASTGS_PYTHON, __file__, "_evaluate", run, str(args.iterations)], FASTGS)
     wall["total"] = perf_counter() - start
     write_json(run / "timings.json", wall)
     print(f"Complete: {train} train, {held} held-out frames; {run}", flush=True)
@@ -324,8 +335,13 @@ def main():
     parser.add_argument("--iterations", type=int, default=30_000)
     parser.add_argument("--long-edge", type=int, choices=(518, 896, 1280), default=VGGT_LONG_EDGE,
                         help="Maximum longer edge for FastGS and output renders")
+    parser.add_argument("--acceptance-20261201", action="store_true",
+                        help="Use the original 518x294 bicubic image preprocessing")
     parser.add_argument("--live-preview", action="store_true", help="Export actual reconstruction previews")
-    run_pipeline(parser.parse_args())
+    args = parser.parse_args()
+    if args.acceptance_20261201 and args.long_edge != VGGT_LONG_EDGE:
+        parser.error("--acceptance-20261201 requires --long-edge 518")
+    run_pipeline(args)
 
 
 if __name__ == "__main__":

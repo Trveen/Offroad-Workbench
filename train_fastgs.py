@@ -8,16 +8,15 @@ from time import perf_counter
 import torch
 
 from reconstruction_progress import TrainingPreview
+from workbench_config import FASTGS_REPO
 
-ALGORITHMS = Path(__file__).resolve().parents[2] / "algorithms"
-PLAIN_FASTGS = ALGORITHMS / "fastgs" / "repositories" / "FastGS"
-TIMED_FASTGS = ALGORITHMS / "sds-gs" / "repositories" / "MambaVision" / "FastGS"
+TIMED_TRAINER = Path(__file__).resolve().parent / "third_party/fastgs/train_time.py"
 REPORT_ITERATIONS = (7_000, 30_000)
 
 
-def main(repository=PLAIN_FASTGS, method="FastGS", configure_camera=None):
+def main(repository=FASTGS_REPO, method="FastGS", configure_camera=None):
     sys.path.insert(0, str(repository))
-    spec = spec_from_file_location("fastgs_timed", TIMED_FASTGS / "train_time.py")
+    spec = spec_from_file_location("fastgs_timed", TIMED_TRAINER)
     fastgs = module_from_spec(spec)
     spec.loader.exec_module(fastgs)
 

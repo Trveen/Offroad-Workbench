@@ -20,7 +20,7 @@ def reference_for(stamp, times, training):
 
 
 def repair_tools():
-    sys.path[:0] = [str(EXPERIMENT / path) for path in ("runtime", "upstream-difix/src", ".")]
+    sys.path.insert(0, str(EXPERIMENT))
     from blend_artifacts import soft_mask
     from run_difix import load_pipeline, repair
     return load_pipeline, repair, soft_mask

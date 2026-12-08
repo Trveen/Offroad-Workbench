@@ -3,11 +3,14 @@
 基于 VGGT、FastGS 和 Difix 的场景重建工作台。支持图像、视频和 ROS 2 录包输入，展示训练过程、渲染结果、相机轨迹与留出评测，也支持 Difix 图像修复及三维优化。
 
 - [工作台说明](reconstruction_ui/README.md)
+- [从空目录安装及复现](SETUP.md)
 - [离线重建和 ROS 2 回放](OFFLINE_REPLAY.md)
 
-## 本地环境
+## 启动工作台
 
-这个仓库提供工作台及流程脚本。完整重建依赖 CUDA 环境、VGGT 和 FastGS、VGGT 权重，以及原工作区的 VGGT 几何与 FastGS 计时训练适配脚本。当前脚本仍依赖原工作区布局，在另一台机器上部署时需先配置对应路径。ROS 2 Jazzy 用于相机录制和录包回放，SIBR 用于在桌面查看高斯模型。Difix 功能依赖本地 Difix 环境和参考模型权重。
+在 Linux 上进入仓库目录运行 `python3 reconstruction_ui/serve.py --open`，浏览器地址为 `http://127.0.0.1:8765`。界面服务使用系统 Python。运行重建前按 [SETUP.md](SETUP.md) 安装 GPU 环境和官方模型。VGGT 相机与点云导出脚本以及 FastGS 计时训练入口均随仓库提供。
+
+用自己的 MP4、带时间戳的图像序列或 ROS 2 录包可以复现工作台流程。复现历史实验的指标需要同一批输入帧、时间戳和标定文件，按 [离线重建说明](OFFLINE_REPLAY.md) 获取并核对输入。
 
 ## 第三方组件
 
@@ -16,3 +19,5 @@
 - [VGGT 源码](https://github.com/facebookresearch/vggt)和[原版研究权重](https://huggingface.co/facebook/VGGT-1B)
 - [FastGS](https://github.com/fastgs/FastGS)和[上游 3D Gaussian Splatting](https://github.com/graphdeco-inria/gaussian-splatting)
 - [Difix3D](https://github.com/nv-tlabs/Difix3D)和[参考模型](https://huggingface.co/nvidia/difix_ref)
+
+`third_party/fastgs` 内的计时训练脚本和兼容补丁保留了原始声明。对应条款见 [FastGS 许可](third_party/fastgs/LICENSE)和 [Gaussian Splatting 原始许可](third_party/fastgs/LICENSE_ORIGINAL.md)。

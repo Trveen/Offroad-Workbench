@@ -13,17 +13,17 @@ import secrets
 import shutil
 import signal
 import subprocess
+import sys
 from threading import Lock, Thread
 from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
 UI = Path(__file__).resolve().parent
 ROOT = UI.parent
-VGGT_PYTHON = ROOT.parents[1] / "algorithms/vggt/environment/bin/python"
-ROS_SETUP = Path("/opt/ros/jazzy/setup.bash")
-SIBR = Path.home() / "sibr-reinstall/2026-11-04/run-gaussian.sh"
-DIFIX_PYTHON = Path.home() / "ipc2-envs/mamgs/bin/python"
-DIFIX_WEIGHTS = ROOT / "repair.difix_ref/weights/model_index.json"
+sys.path.insert(0, str(ROOT))
+from workbench_config import DIFIX_PYTHON, DIFIX_WEIGHTS, ROS_SETUP, SIBR, VGGT_PYTHON
+
+DIFIX_MODEL_INDEX = DIFIX_WEIGHTS / "model_index.json"
 DIFIX_MODES = {"full", "selected", "both"}
 STAGES = ("source", "prepare", "vggt", "train", "render", "evaluate", "difix", "difix3d")
 SCENES = {
@@ -114,7 +114,7 @@ def topic(data, key):
 def check_repair_mode(mode):
     if not isinstance(mode, str) or mode not in DIFIX_MODES:
         raise ValidationError("请选择整帧、选区或两种 Difix 修复")
-    if not DIFIX_WEIGHTS.is_file() or not DIFIX_PYTHON.is_file():
+    if not DIFIX_MODEL_INDEX.is_file() or not DIFIX_PYTHON.is_file():
         raise ValidationError("本机缺少 Difix 运行环境或权重")
 
 
@@ -152,6 +152,8 @@ def make_plan(data, folder):
         job_plan.append(("source", command))
     if mode == "video":
         path = input_path(data, "video")
+        if not os.access(VGGT_PYTHON, os.X_OK):
+            raise ValidationError(f"未找到 VGGT Python：{VGGT_PYTHON}。请按 SETUP.md 配置环境。")
         command = [
             VGGT_PYTHON, UI / "video_frames.py", "--video", path, "--output", source,
             "--start", number(data, "start", 0, 86400), "--duration", number(data, "duration", 0.2, 600),
@@ -480,7 +482,7 @@ class Console:
         job["repair"] = {
             **repair_status, **read_json(result / "difix/report.json"),
             "progress": read_json(result / "difix/progress.json"),
-            "available": bool(job["metrics"].get("heldout_frames") and DIFIX_WEIGHTS.is_file()
+            "available": bool(job["metrics"].get("heldout_frames") and DIFIX_MODEL_INDEX.is_file()
                               and DIFIX_PYTHON.is_file() and (result / "holdout/renders").is_dir()),
         }
         job["source"] = read_json(folder / "source/replay.json")
@@ -508,7 +510,7 @@ class Console:
         output = f"difix3d/{latest}" if report else None
         return {
             **state, "progress": progress, "report": report, "output": output,
-            "available": bool(checkpoint and job["trajectory_final"] and DIFIX_WEIGHTS.is_file()
+            "available": bool(checkpoint and job["trajectory_final"] and DIFIX_MODEL_INDEX.is_file()
                               and DIFIX_PYTHON.is_file() and job["metrics"].get("heldout_frames")),
         }
 

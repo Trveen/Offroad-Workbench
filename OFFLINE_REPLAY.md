@@ -15,7 +15,7 @@ dash "$job/reconstruct_fastgs.sh" \
 
 默认 FastGS 训练 30,000 步，也可以传 `--iterations`。输出目录须为新目录。模型位于 `model/point_cloud/`，训练视角图片位于 `model/train/`，留出帧与渲染位于 `holdout/`。相机轨迹为 `trajectory.csv` 和 `trajectory.json`，位移是 VGGT 相对尺度。并排预览为 `preview.jpg`，数据划分、耗时和指标分别保存在 `inputs.json`、`holdout.json`、`timings.json` 和 `metrics.json`。
 
-直接运行默认场景且省略输出路径时，`reconstruct_fastgs.sh` 用 `runs/fastgs/YYYYMMDD-HHMMSS`，`reconstruct.sh` 用 `runs/fastgs-sds/YYYYMMDD-HHMMSS`。传入的输出路径按原名称使用。
+直接运行 `reconstruct_fastgs.sh` 时会从 `WORKBENCH_FRAME_ROOT` 读取含有 `manifest.json` 的历史帧目录，选取白天急转弯的 1.5 fps、30 张图像。省略输出路径时写入 `runs/fastgs/YYYYMMDD-HHMMSS`。
 
 ## 相机录制和回放
 
@@ -43,3 +43,15 @@ dash "$job/reconstruct_fastgs.sh" \
 ```
 
 旧录包若没有 CameraInfo，给回放命令加 `--calibration /path/to/calibration.yaml`，重建时使用回放目录中的 `calibration.yaml`。如果 CameraInfo 在选定回放区间内发布，工具会保存消息以及提取后的内参、畸变参数。相同录包的固定抽帧复核可传 `--selection CSV`，使用采集时间戳与图像 SHA-256 验证选中帧。
+
+## 历史三段验收
+
+向数据维护者获取每段的 30 张源图、对应时间戳 CSV 和原始标定 JSON。可用场景名 `01-daylight-tight-turn`、`02-sunset-puddle-turn` 和 `03-daylight-tree-bend-return` 对照数据包。白天急转弯和黄昏积水使用 MCAP 消息头中的采集时间。白天弯道采用归档中的接收时间。
+
+对每段按上面的图像序列命令运行，附上 `--acceptance-20261201 --holdout-every 5 --iterations 30000`。这个选项还原当时的 518 × 294 双三次缩放。原验收每段 25 张训练图、5 张留出图。用 `timings.json` 和 `metrics.json` 核对耗时与留出平均 PSNR。原机器的记录如下。训练时间随硬件变化，重复运行的最终 PLY 也可能不同。
+
+| 场景 | 重建总耗时 | FastGS 训练 | 留出平均 PSNR |
+| --- | ---: | ---: | ---: |
+| 白天急转弯 | 73.45 秒 | 56.88 秒 | 16.91 dB |
+| 黄昏积水 | 65.69 秒 | 51.32 秒 | 19.21 dB |
+| 白天弯道 | 71.07 秒 | 56.51 秒 | 17.09 dB |

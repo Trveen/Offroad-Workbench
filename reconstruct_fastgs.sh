@@ -6,7 +6,7 @@ usage() {
 Usage: dash reconstruct_fastgs.sh [new-output-directory]
        dash reconstruct_fastgs.sh --images DIR --timestamps CSV --output DIR
                                   [--calibration FILE] [--holdout-every N] [--iterations N]
-                                  [--long-edge 518|896|1280] [--live-preview]
+                                  [--long-edge 518|896|1280] [--live-preview] [--acceptance-20261201]
 
 With no input options, reconstructs 01-daylight-tight-turn at 1.5 fps (30 frames).
 In that mode the default output is runs/fastgs/YYYYMMDD-HHMMSS beside this script.
@@ -23,21 +23,24 @@ fail() {
     exit 1
 }
 
+job_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+config="$job_dir/workbench_config.py"
+
 case "${1:-}" in
-    --images|--timestamps|--output|--calibration|--holdout-every|--iterations|--long-edge|--live-preview)
-        entry=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)/offline_fastgs.py
-        exec /data/3DGS_Workspace/algorithms/vggt/environment/bin/python "$entry" "$@"
+    --images|--timestamps|--output|--calibration|--holdout-every|--iterations|--long-edge|--live-preview|--acceptance-20261201)
+        vggt_python=$(python3 "$config" vggt-python)
+        [ -x "$vggt_python" ] || fail "VGGT Python not found: $vggt_python. See SETUP.md."
+        exec "$vggt_python" "$job_dir/offline_fastgs.py" "$@"
         ;;
     -h|--help) usage; exit 0 ;;
     -*) usage >&2; exit 2 ;;
 esac
 [ "$#" -le 1 ] || { usage >&2; exit 2; }
 
-job_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-workspace=$(CDPATH= cd -- "$job_dir/../.." && pwd -P)
-vggt_python="$workspace/algorithms/vggt/environment/bin/python"
-fastgs_repo="$workspace/algorithms/fastgs/repositories/FastGS"
-fastgs_python="$HOME/ipc2-envs/mamgs/bin/python"
+vggt_python=$(python3 "$config" vggt-python)
+vggt_weights=$(python3 "$config" vggt-weights)
+fastgs_repo=$(python3 "$config" fastgs-repo)
+fastgs_python=$(python3 "$config" fastgs-python)
 trainer="$job_dir/train_fastgs.py"
 helper="$job_dir/prepare_vggt_inputs.py"
 iterations=${FASTGS_ITERATIONS:-30000}
@@ -46,7 +49,7 @@ case "$iterations" in ''|*[!0-9]*) fail "FASTGS_ITERATIONS must be a positive in
 iterations=$(printf '%s' "$iterations" | sed 's/^0*//')
 [ -n "$iterations" ] || fail "FASTGS_ITERATIONS must be a positive integer."
 [ -x "$vggt_python" ] || fail "VGGT Python not found: $vggt_python"
-[ -r "$workspace/algorithms/vggt/checkpoints/model.pt" ] || fail "Local VGGT weights not found."
+[ -r "$vggt_weights" ] || fail "Local VGGT weights not found: $vggt_weights"
 [ -x "$fastgs_python" ] || fail "FastGS Python not found: $fastgs_python"
 [ -r "$fastgs_repo/render.py" ] || fail "FastGS renderer not found: $fastgs_repo/render.py"
 [ -r "$trainer" ] || fail "FastGS training entry not found: $trainer"
