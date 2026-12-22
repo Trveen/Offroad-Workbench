@@ -1,0 +1,34 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>巴哈 · 车端采集</title><link rel="stylesheet" href="/style.css">
+<body data-car><button class="button primary" id="baha-open">车载采集</button>
+<dialog id="baha" aria-label="车载采集">
+    <header class="dialog-heading"><h2>车载采集 <small>EBP002 · 左目 RGB</small></h2>
+      <button class="icon-button" id="baha-close" aria-label="关闭">×</button></header>
+    <section class="baha-layout">
+      <div>
+        <div class="baha-screen"><span id="baha-empty">正在连接车端…</span><img hidden id="baha-image" alt="左目预览"><b id="baha-badge">实时</b></div>
+        <div class="baha-row"><button class="button secondary" id="baha-play">播放</button>
+          <input type="range" min="0" max="0" step=".1" value="0" id="baha-position" aria-label="回看位置">
+          <output id="baha-time">0.0 s</output></div>
+      </div>
+      <div class="baha-panel">
+        <strong id="baha-state" role="status">等待连接</strong>
+        <div id="baha-storage"></div>
+        <button class="button primary" id="baha-record" disabled>开始录制</button>
+        <label>画面来源<select id="baha-session"><option value="">实时画面</option></select></label>
+        <div id="baha-guide">选择录像即可回看。录制时也能导出已拍片段。</div>
+        <div class="baha-row"><label>起点（秒）<input type="number" id="baha-in" min="0" step=".1" value="0"></label>
+          <label>终点（秒）<input type="number" id="baha-out" min="0" step=".1" value="0"></label></div>
+        <div class="baha-row"><button id="baha-mark-in" class="button secondary">设为起点</button>
+          <button id="baha-mark-out" class="button secondary">设为终点</button></div>
+        <label>抽帧率（FPS）<input type="number" id="baha-rate" min=".1" max="10" step=".1" value="3"></label>
+        <div id="baha-estimate"></div>
+        <button id="baha-export" class="button primary" disabled>导出选段 ZIP</button>
+        <div id="baha-error" role="alert"></div><small id="baha-saved" style="overflow-wrap:anywhere" role="status"></small>
+      </div>
+    </section>
+    <small>关闭窗口不会停止车端录制。重建使用原分辨率 JPEG 和 ROS 时间戳。</small>
+  </dialog>
+<script>const byId = id => document.getElementById(id);</script>
+<script src="/baha.js"></script><script>byId("baha-open").click()</script></body></html>

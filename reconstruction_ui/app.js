@@ -209,11 +209,21 @@ function updatePipeline(data) {
 function updateStats(data) {
   const metrics = data.metrics;
   const cells = [
-    ["重建总耗时", data.timings.total?.toFixed(2), "秒"],
+    [data.timings.total === undefined && data.gpu_stats?.state === "running" ? "重建已用时" : "重建总耗时",
+      (data.timings.total ?? data.gpu_stats?.elapsed_seconds)?.toFixed(2), "秒"],
     ["FastGS 训练", data.timings.train?.toFixed(2), "秒"],
     ["留出帧平均 PSNR", metrics.holdout_mean_psnr_db?.toFixed(2), "dB"],
     ["最终高斯数量", metrics.final_gaussians?.toLocaleString("zh-CN"), "个"],
   ];
+  const gpu = data.gpu_stats;
+  if (gpu?.samples) {
+    cells.push(
+      ["显存采样峰值（整卡）", (gpu.peak_mib / 1024).toFixed(2), "GiB"],
+      [gpu.state === "running" ? "当前显存（整卡）" : "任务前显存（整卡）",
+        ((gpu.state === "running" ? gpu.used_mib : gpu.baseline_mib) / 1024).toFixed(2), "GiB"]
+    );
+  }
+  byId("stats").classList.toggle("with-gpu", !!gpu?.samples);
   byId("stats").hidden = data.source_only;
   byId("stats").replaceChildren(...cells.map(([label, value, unit], i) => {
     const stat = element("div", undefined, "panel stat");

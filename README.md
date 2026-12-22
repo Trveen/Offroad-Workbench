@@ -1,8 +1,9 @@
 # Offroad Workbench
 
-基于 VGGT、FastGS 和 Difix 的场景重建工作台。支持图像、视频和 ROS 2 录包输入，展示训练过程、渲染结果、相机轨迹与留出评测，也支持 Difix 图像修复及三维优化。
+基于 VGGT、FastGS 和 Difix 的场景重建工作台，包含巴哈车载 EBP002 左 RGB 实时采集与选段功能。支持图像、视频和 ROS 2 录包输入，展示训练过程、渲染结果、相机轨迹与留出评测，也支持 Difix 图像修复及三维优化。
 
 - [工作台说明](reconstruction_ui/README.md)
+- [巴哈车端采集与本机部署](reconstruction_ui/BAHA.md)
 - [从空目录安装及复现](SETUP.md)
 - [离线重建和 ROS 2 回放](OFFLINE_REPLAY.md)
 

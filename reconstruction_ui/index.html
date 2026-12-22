@@ -7,6 +7,7 @@
   <title>场景重建工作台</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/baha.js" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -16,12 +17,13 @@
         <div><strong>场景重建工作台</strong><small>VGGT + FastGS</small></div>
       </div>
       <button id="new-job" class="button primary"><span aria-hidden="true">＋</span> 新建任务</button>
+      <button id="baha-open" class="button secondary">车载采集</button>
       <div class="rail-label"><span id="record-list-label">重建记录</span><span id="project-count" class="count">0</span></div>
       <nav id="project-list" class="project-list" aria-label="重建记录"></nav>
       <button id="toggle-archive" class="button secondary archive-toggle" type="button" hidden>已移除记录</button>
       <footer class="rail-bottom">
         <span class="indicator"></span>
-        <div>本机工作台<small>ROS 2 Jazzy · 离线重建</small></div>
+        <div>本机工作台<small>ROS 2 · 离线重建</small></div>
       </footer>
     </aside>
     <main>
@@ -156,6 +158,34 @@
     </main>
   </div>
 
+  <dialog id="baha" aria-label="车载采集">
+    <header class="dialog-heading"><h2>车载采集 <small>EBP002 · 左目 RGB</small></h2>
+      <button class="icon-button" id="baha-close" aria-label="关闭">×</button></header>
+    <section class="baha-layout">
+      <div>
+        <div class="baha-screen"><span id="baha-empty">正在连接车端…</span><img hidden id="baha-image" alt="左目预览"><b id="baha-badge">实时</b></div>
+        <div class="baha-row"><button class="button secondary" id="baha-play">播放</button>
+          <input type="range" min="0" max="0" step=".1" value="0" id="baha-position" aria-label="回看位置">
+          <output id="baha-time">0.0 s</output></div>
+      </div>
+      <div class="baha-panel">
+        <strong id="baha-state" role="status">等待连接</strong>
+        <div id="baha-storage"></div>
+        <button class="button primary" id="baha-record" disabled>开始录制</button>
+        <label>画面来源<select id="baha-session"><option value="">实时画面</option></select></label>
+        <div id="baha-guide">选择录像即可回看。录制时也能导出已拍片段。</div>
+        <div class="baha-row"><label>起点（秒）<input type="number" id="baha-in" min="0" step=".1" value="0"></label>
+          <label>终点（秒）<input type="number" id="baha-out" min="0" step=".1" value="0"></label></div>
+        <div class="baha-row"><button id="baha-mark-in" class="button secondary">设为起点</button>
+          <button id="baha-mark-out" class="button secondary">设为终点</button></div>
+        <label>抽帧率（FPS）<input type="number" id="baha-rate" min=".1" max="10" step=".1" value="3"></label>
+        <div id="baha-estimate"></div>
+        <button id="baha-export" class="button primary" disabled>导入选段并配置重建</button>
+        <div id="baha-error" role="alert"></div>
+      </div>
+    </section>
+    <small>关闭窗口不会停止车端录制。重建使用原分辨率 JPEG 和 ROS 时间戳。</small>
+  </dialog>
   <dialog id="job-dialog" aria-labelledby="dialog-title">
     <form id="job-form">
       <header class="dialog-heading"><h2 id="dialog-title">新建任务</h2><button class="icon-button" id="close-dialog" type="button" aria-label="关闭">×</button></header>
@@ -180,12 +210,12 @@
         <label data-modes="bag video">时长（秒）<input name="duration" type="number" value="20" min=".2" max="600" step="any" required></label>
         <label data-modes="bag video">采样帧率<input name="fps" type="number" value="1.5" min=".1" max="60" step="any" required></label>
         <label class="check-box" data-modes="bag video"><input type="checkbox" name="sourceOnly"> 只导出图像和时间戳</label>
-        <label data-modes="bag images video" data-training>FastGS 迭代数<input name="iterations" type="number" value="30000" min="1" max="1000000" required></label>
+        <label data-modes="bag images video" data-training>FastGS 迭代数<input name="iterations" type="number" value="3000" min="1" max="1000000" required></label>
         <label data-modes="bag images video" data-training>每 N 帧留出一帧<input name="holdout" type="number" value="5" min="2" max="1000000" required></label>
         <label class="full" data-modes="bag images video" data-training>重建分辨率（长边上限）
           <select name="longEdge">
-            <option value="518">518 px · 快速</option>
-            <option value="896" selected>896 px · 清晰</option>
+            <option value="518" selected>518 px · 快速</option>
+            <option value="896">896 px · 清晰</option>
             <option value="1280">1280 px · 高细节</option>
           </select>
         </label>

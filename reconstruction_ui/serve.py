@@ -14,7 +14,8 @@ import shutil
 import signal
 import subprocess
 import sys
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
+from time import monotonic
 from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
@@ -34,6 +35,7 @@ SCENES = {
 MODES = {"bag", "images", "video", "record"}
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/baha.js": ("baha.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
@@ -67,6 +69,68 @@ def save_json(path, data):
     temporary = path.with_name("." + path.name)
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     temporary.replace(path)
+
+
+
+class GpuMonitor:
+    """Record sampled device-wide VRAM use during the reconstruction subprocess."""
+
+    def __init__(self, path):
+        self.path = path
+        self.started = monotonic()
+        self.stop_event = Event()
+        self.thread = Thread(target=self.collect, daemon=True)
+        self.data = {"samples": 0, "interval_seconds": 0.5, "state": "running"}
+        self.finished = False
+
+    def sample(self):
+        try:
+            result = subprocess.run(
+                ["nvidia-smi", "--id=0", "--query-gpu=name,memory.used,memory.total",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=2, check=True,
+            )
+            name, used, total = [part.strip() for part in result.stdout.strip().split(",")]
+            used, total = int(used), int(total)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self.data["error"] = str(exc)
+        else:
+            self.data.pop("error", None)
+            if self.data["samples"] == 0:
+                self.data["baseline_mib"] = used
+                self.data["peak_mib"] = used
+            self.data.update(
+                device=name, used_mib=used, total_mib=total,
+                peak_mib=max(used, self.data["peak_mib"]),
+                samples=self.data["samples"] + 1,
+            )
+        self.data["elapsed_seconds"] = monotonic() - self.started
+        try:
+            save_json(self.path, self.data)
+        except OSError:
+            pass
+
+    def start(self):
+        self.sample()
+        self.thread.start()
+
+    def collect(self):
+        while not self.stop_event.wait(0.5):
+            self.sample()
+
+    def finish(self):
+        if self.finished:
+            return
+        self.finished = True
+        elapsed = monotonic() - self.started
+        self.stop_event.set()
+        self.thread.join()
+        self.data.update(state="complete", elapsed_seconds=elapsed)
+        try:
+            save_json(self.path, self.data)
+        except OSError:
+            pass
+
 
 
 def latest_checkpoint(result):
@@ -111,10 +175,39 @@ def topic(data, key):
     return value
 
 
+
+def difix_available():
+    return DIFIX_MODEL_INDEX.is_file() and DIFIX_PYTHON.is_file()
+
+
+def desktop_env():
+    """Use the logged-in local GNOME user's X11 environment for the native viewer."""
+    env = os.environ.copy()
+    if env.get("DISPLAY"):
+        return env
+    keys = {"DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"}
+    for path in Path("/proc").glob("[0-9]*"):
+        try:
+            if path.stat().st_uid != os.getuid() or (path / "comm").read_text().strip() != "gnome-shell":
+                continue
+            entries = (path / "environ").read_bytes().split(b"\0")
+            settings = {}
+            for entry in entries:
+                name, _, value = entry.partition(b"=")
+                key = name.decode(errors="ignore")
+                if key in keys:
+                    settings[key] = value.decode(errors="ignore")
+            if settings.get("DISPLAY"):
+                return {**env, **settings}
+        except OSError:
+            continue
+    return None
+
+
 def check_repair_mode(mode):
     if not isinstance(mode, str) or mode not in DIFIX_MODES:
         raise ValidationError("请选择整帧、选区或两种 Difix 修复")
-    if not DIFIX_MODEL_INDEX.is_file() or not DIFIX_PYTHON.is_file():
+    if not difix_available():
         raise ValidationError("本机缺少 Difix 运行环境或权重")
 
 
@@ -276,6 +369,7 @@ class Console:
 
     def run(self, folder, job, plan):
         log = folder / "console.log"
+        gpu = None
         try:
             with log.open("w") as output:
                 for stage, command in plan:
@@ -289,8 +383,13 @@ class Console:
                         job["stage"] = stage
                         save_json(folder / "job.json", job)
                         print(" ".join(str(arg) for arg in command), file=output, flush=True)
+                        if stage == "prepare":
+                            gpu = GpuMonitor(folder / "gpu_stats.json")
+                            gpu.start()
                         running = self.launch_process(command, output)
                     code = running.wait()
+                    if gpu and stage == "prepare":
+                        gpu.finish()
                     with self.lock:
                         self.process = None
                         if self.stop_requested and job["mode"] != "record":
@@ -307,6 +406,8 @@ class Console:
         except Exception as error:
             job.update(state="failed", error=str(error))
         finally:
+            if gpu:
+                gpu.finish()
             with self.lock:
                 if job["state"] == "complete" and job["mode"] == "record" and not (folder / "bag/metadata.yaml").is_file():
                     job.update(state="cancelled", error="录制进程尚未启动")
@@ -457,6 +558,7 @@ class Console:
         job["path"] = str(result) if job["mode"] == "acceptance" else job["output"]
         job["metrics"] = read_json(result / "metrics.json")
         job["timings"] = read_json(result / "timings.json")
+        job["gpu_stats"] = read_json(folder / "gpu_stats.json")
         initial = read_json(result / "progress/initial.json")
         job["trajectory_final"] = (result / "trajectory.json").is_file()
         job["trajectory"] = read_json(result / "trajectory.json").get("cameras") or initial.get("cameras", [])
@@ -482,8 +584,7 @@ class Console:
         job["repair"] = {
             **repair_status, **read_json(result / "difix/report.json"),
             "progress": read_json(result / "difix/progress.json"),
-            "available": bool(job["metrics"].get("heldout_frames") and DIFIX_MODEL_INDEX.is_file()
-                              and DIFIX_PYTHON.is_file() and (result / "holdout/renders").is_dir()),
+            "available": bool(job["metrics"].get("heldout_frames") and difix_available() and (result / "holdout/renders").is_dir()),
         }
         job["source"] = read_json(folder / "source/replay.json")
         job["preview"] = (result / "preview.jpg").is_file()
@@ -496,7 +597,7 @@ class Console:
         checkpoint = latest_checkpoint(result)
         job["model"] = str(checkpoint.relative_to(result)) if checkpoint else None
         job["refinement"] = self.refinement_details(result, job, checkpoint)
-        job["sibr_available"] = SIBR.is_file() and bool(os.environ.get("DISPLAY"))
+        job["sibr_available"] = SIBR.is_file() and bool(desktop_env())
         return job
 
     def refinement_details(self, result, job, checkpoint):
@@ -510,8 +611,7 @@ class Console:
         output = f"difix3d/{latest}" if report else None
         return {
             **state, "progress": progress, "report": report, "output": output,
-            "available": bool(checkpoint and job["trajectory_final"] and DIFIX_MODEL_INDEX.is_file()
-                              and DIFIX_PYTHON.is_file() and job["metrics"].get("heldout_frames")),
+            "available": bool(checkpoint and job["trajectory_final"] and difix_available() and job["metrics"].get("heldout_frames")),
         }
 
     def open_viewer(self, project, refined=False):
@@ -532,11 +632,16 @@ class Console:
         if not (model / "cameras.json").is_file() or not (model / "cfg_args").is_file():
             raise ValidationError("模型目录缺少 SIBR 需要的相机或训练配置")
         iteration = cloud.parent.name.removeprefix("iteration_")
-        process = subprocess.Popen(
-            [SIBR, "-m", model, "-s", model, "--iteration", iteration],
-            cwd=UI, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        env = desktop_env()
+        if not env:
+            raise ValidationError("请先登录工控机本地图形桌面")
+        command = ["/bin/bash", SIBR] if SIBR.suffix == ".sh" else [SIBR]
+        with (result / "sibr-viewer.log").open("a") as output:
+            process = subprocess.Popen(
+                [*command, "-m", model, "-s", model, "--iteration", iteration],
+                cwd=UI, env=env, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
         Thread(target=process.wait, daemon=True).start()
 
     def log(self, project, stage):
@@ -628,6 +733,9 @@ class Handler(BaseHTTPRequestHandler):
                             "code": "console_session_expired"}, 403)
             return
         try:
+            if self.path == "/api/camera":
+                from baha_link import camera
+                return camera(self, self.read_payload())
             if self.path == "/api/jobs":
                 self.send_json({"id": state.start(self.read_payload())}, 201)
                 return
