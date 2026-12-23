@@ -1,6 +1,30 @@
-# Offroad Workbench V1.1
+# Offroad-Workbench V1.1
 
-基于 VGGT、FastGS 和 Difix 的场景重建工作台，包含巴哈车载 EBP002 左 RGB 实时采集与选段功能。支持图像、视频和 ROS 2 录包输入，展示训练过程、渲染结果、相机轨迹与留出评测，也支持 Difix 图像修复及三维优化。
+Offroad-Workbench 是面向越野车辆的 Linux 桌面三维场景采集、重建与可视化软件，支持巴哈车载 EBP002 左 RGB 实时采集与选段，也可使用图像序列、视频和 ROS 2 录包开展离线重建。
+
+V1.1 提供独立桌面窗口、可切换算法流水线及内置 Spark + Three.js 三维查看器。桌面版和浏览器共用本地后台服务，可在应用菜单启动、监控训练、查看新视角评价与原始/优化模型。
+
+## Linux 桌面版
+
+当前安装包为 **Offroad-Workbench V1.1（1.1.0-3）**，适用于 Ubuntu 22.04 / 24.04 桌面 Linux。
+
+- [V1.1 发布与安装包](https://github.com/Trveen/Offroad-Workbench/releases)
+- [安装、配置、升级与卸载说明](linux_package/packaging/README.Debian.md)
+- [从源码构建 Debian 安装包](linux_package/README.md)
+
+进入安装包所在目录，在终端执行：
+
+```bash
+sudo apt install ./offroad-workbench_1.1.0-3_all.deb
+offroad-workbench --doctor
+offroad-workbench
+```
+
+安装后可从系统应用菜单打开 **Offroad-Workbench**，也可直接在终端运行 `offroad-workbench`。软件采用 GTK/WebKit 桌面窗口，支持本机后台服务、浏览器访问、环境配置和历史任务管理。
+
+GPU 重建所需的 NVIDIA/CUDA、算法仓库、Python 环境、模型权重、ROS 2 和采集驱动由各自计算环境提供。已有 IPC2 或车端计算环境可按安装说明配置复用。IPC2 已完成 V1.1 安装升级及历史模型查看功能验收，车端 V1.1 部署和实车复验尚待进行。
+
+## 工作台文档
 
 - [工作台说明](reconstruction_ui/README.md)
 - [巴哈车端采集与本机部署](reconstruction_ui/BAHA.md)
@@ -21,7 +45,7 @@
 
 完成重建后可使用内置 Spark + Three.js 三维模型查看器，支持原始/优化模型切换、同步视角对比、相机轨迹和截图。
 
-## 启动工作台
+## 从源码启动网页工作台
 
 在 Linux 上进入仓库目录运行 `python3 reconstruction_ui/serve.py --open`，浏览器地址为 `http://127.0.0.1:8765`。界面服务使用系统 Python。运行重建前按 [SETUP.md](SETUP.md) 安装 GPU 环境和官方模型。VGGT 相机与点云导出脚本以及 FastGS 计时训练入口均随仓库提供。
 
