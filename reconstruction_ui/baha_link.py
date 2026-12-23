@@ -80,7 +80,8 @@ def preview(handler):
 
 # The Workbench server runs on the vehicle and starts the camera only on request.
 CAR_ROOT = Path(__file__).resolve().parent.parent
-START_LOG = CAR_ROOT / "camera.log"
+STATE_ROOT = Path(os.environ.get("WORKBENCH_STATE_DIR", CAR_ROOT))
+START_LOG = STATE_ROOT / "camera.log"
 _start_lock = Lock()
 _camera_process = None
 
@@ -119,6 +120,7 @@ def connect_camera():
                 raise ValueError("当前运行的是模拟采集服务，请结束模拟服务后重试")
             return state
         if state is None and (_camera_process is None or _camera_process.poll() is not None):
+            STATE_ROOT.mkdir(parents=True, exist_ok=True)
             with START_LOG.open("ab") as log:
                 log.write(b"\n===== Workbench camera start =====\n")
                 log.flush()

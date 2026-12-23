@@ -235,3 +235,17 @@ input[type=checkbox] { accent-color: var(--accent); }
 @media(max-width:760px){.baha-layout { grid-template-columns:1fr; } }
 
 @media (min-width: 801px) { .stats.with-gpu { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+
+#job-dialog { width: min(740px, calc(100vw - 24px)); }
+.algorithm-config { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; padding: 12px; margin: 3px 0; border: 1px solid var(--border); border-radius: 8px; background: #171b1f; }
+.algorithm-heading { grid-column: 1 / -1; font-size: 13px; color: var(--light-accent); margin: 0; }
+.algorithm-config label { min-width: 0; }
+.algorithm-config select { width: 100%; }
+.algorithm-config .full { grid-column: 1 / -1; }
+.algorithm-summary { grid-column: 1 / -1; margin: 1px 0 0; min-height: 16px; line-height: 1.5; }
+@media (max-width: 520px) { .algorithm-config { grid-template-columns: 1fr; } }
+
+#job-dialog .dialog-actions { position: sticky; bottom: 0; z-index: 1; background: var(--surface); padding: 10px 0 3px; }
+
+.model-viewer-button { width: 100%; min-height: 38px; margin-bottom: 4px; }
+.refine-actions { display:flex; gap:7px; flex-wrap:wrap; }

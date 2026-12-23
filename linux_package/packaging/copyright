@@ -1,0 +1,17 @@
+Offroad-Workbench V1.1
+Source: https://github.com/Trveen/Offroad-Workbench
+Source commit is recorded in /usr/share/offroad-workbench/SOURCE_COMMIT.
+
+Offroad-Workbench project source is packaged with the author's authorization.
+The repository has no top-level license declaration as of this commit.
+Third-party components retain their upstream notices and licenses.
+
+FastGS notices are supplied in:
+ /usr/share/offroad-workbench/app/third_party/fastgs/LICENSE
+ /usr/share/offroad-workbench/app/third_party/fastgs/LICENSE_ORIGINAL.md
+
+The separately installed ROS 2, VGGT, FastGS, Difix, SIBR, GTK and
+WebKitGTK components remain subject to their own terms.
+
+The embedded viewer includes Spark and Three.js (MIT). See the corresponding
+LICENSE files in app/reconstruction_ui/viewer_vendor.

@@ -14,7 +14,7 @@
     <aside class="rail">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="m16 4 11 6.2v11.6L16 28 5 21.8V10.2L16 4Z M5 10.2l11 6.3 11-6.3 M16 16.5V28 M10.5 7.1l11 6.3v6.7"/></svg></span>
-        <div><strong>场景重建工作台</strong><small>VGGT + FastGS</small></div>
+        <div><strong>场景重建工作台</strong><small>V1.1 · 多算法重建</small></div>
       </div>
       <button id="new-job" class="button primary"><span aria-hidden="true">＋</span> 新建任务</button>
       <button id="baha-open" class="button secondary">车载采集</button>
@@ -89,9 +89,9 @@
             <div id="compare-ready" hidden>
               <div class="compare-view" id="compare-view">
                 <img id="reference-photo" alt="留出帧参考原图">
-                <img id="render-photo" alt="同一留出视角的 FastGS 渲染">
+                <img id="render-photo" alt="同一留出视角的重建渲染">
                 <div class="image-label left-label" id="compare-left-label">评测参考图</div>
-                <div class="image-label right-label" id="compare-right-label">FastGS 渲染</div>
+                <div class="image-label right-label" id="compare-right-label">重建渲染</div>
                 <div class="compare-line"><span>‹ ›</span></div>
                 <input id="wipe" class="wipe" type="range" min="0" max="100" value="50" aria-label="调节原图和渲染的分隔位置">
               </div>
@@ -127,11 +127,11 @@
               </form>
               <progress id="refine-progress" max="1" value="0" aria-label="三维优化进度" hidden></progress>
               <p class="hint" id="refine-metrics" hidden></p>
-              <div class="refine-actions"><button type="button" class="button secondary viewer-button" id="refine-viewer" hidden>在 SIBR 查看优化后模型 ↗</button></div>
+              <div class="refine-actions"><button type="button" class="button secondary viewer-button" id="refine-viewer" hidden>内置查看器 · 优化后模型 ↗</button><button type="button" class="button secondary viewer-button" id="refine-sibr" hidden>SIBR 备用查看 ↗</button></div>
             </section>
             <section class="panel track" aria-labelledby="track-title">
               <div class="panel-heading">
-                <div><h2 id="track-title">相机轨迹</h2><p class="hint">VGGT 相对坐标 · 俯视投影</p></div>
+                <div><h2 id="track-title">相机轨迹</h2><p class="hint">相对坐标 · 俯视投影</p></div>
                 <span id="track-count" class="metric-chip" hidden></span>
               </div>
               <div id="track-empty" class="empty-view">轨迹将在重建后显示</div>
@@ -198,9 +198,40 @@
       </fieldset>
       <div class="fields">
         <label class="full">任务名称<input name="title" required maxlength="80" placeholder="例如 白天急转弯复测"></label>
+        <section class="algorithm-config" id="algorithm-config">
+        <h3 class="algorithm-heading" id="algorithm-heading">算法流程</h3>
+        <label data-modes="bag images video" data-training>预处理 · 几何初始化
+          <select name="preprocessing" id="preprocessing-select">
+            <option value="vggt">VGGT</option><option value="colmap">COLMAP</option>
+          </select>
+        </label>
+        <label data-modes="bag images video" data-training>重建算法
+          <select name="reconstruction" id="reconstruction-select">
+            <option value="fastgs">FastGS</option><option value="3dgs">3DGS</option><option value="sds-gs">FastGS + SDS-GS</option>
+          </select>
+        </label>
+        <label data-modes="bag images video" data-training>修复算法
+          <select name="repair" id="repair-select">
+            <option value="none">不修复</option><option value="full">Difix 整帧</option>
+            <option value="selected">Difix 选区</option><option value="both">Difix 整帧 + 选区</option>
+            <option value="difix3d">Difix3D 三维优化</option>
+          </select>
+        </label>
+        <label data-modes="bag images video" data-training data-algorithm="colmap">COLMAP 匹配方式
+          <select name="colmapMatching">
+            <option value="auto">自动（按帧数选择）</option><option value="exhaustive">全局匹配</option><option value="sequential">序列匹配</option>
+          </select>
+        </label>
+        <label data-modes="bag images video" data-training data-repair="difix3d">Difix3D 伪视角修复方式
+          <select name="refineMode"><option value="selected">选区修复</option><option value="full">整帧修复</option></select>
+        </label>
+        <label data-modes="bag images video" data-training data-repair="difix3d">伪视角数量<input name="refineViews" type="number" min="2" max="32" value="12" required></label>
+        <label data-modes="bag images video" data-training data-repair="difix3d">三维优化步数<input name="refineSteps" type="number" min="3" max="3000" value="600" required></label>
+        <p class="hint algorithm-summary" id="algorithm-summary" aria-live="polite"></p>
+        </section>
         <label class="full" data-modes="bag">ROS 2 录包目录<input name="bag" required placeholder="/data/.../bag"></label>
-        <label class="full" data-modes="images">图像目录<input name="images" required placeholder="/data/.../images"></label>
-        <label class="full" data-modes="images">时间戳 CSV<input name="timestamps" required placeholder="/data/.../timestamps.csv"></label>
+        <label data-modes="images">图像目录<input name="images" required placeholder="/data/.../images"></label>
+        <label data-modes="images">时间戳 CSV<input name="timestamps" required placeholder="/data/.../timestamps.csv"></label>
         <label class="full" data-modes="video">视频文件路径<input name="video" required placeholder="/data/.../clip.mp4"></label>
         <label data-modes="bag record">图像话题<input name="imageTopic" required value="/visible/image_raw/compressed"></label>
         <label data-modes="bag record">标定话题<input name="infoTopic" required value="/visible/camera_info"></label>
@@ -210,21 +241,13 @@
         <label data-modes="bag video">时长（秒）<input name="duration" type="number" value="20" min=".2" max="600" step="any" required></label>
         <label data-modes="bag video">采样帧率<input name="fps" type="number" value="1.5" min=".1" max="60" step="any" required></label>
         <label class="check-box" data-modes="bag video"><input type="checkbox" name="sourceOnly"> 只导出图像和时间戳</label>
-        <label data-modes="bag images video" data-training>FastGS 迭代数<input name="iterations" type="number" value="3000" min="1" max="1000000" required></label>
+        <label data-modes="bag images video" data-training>重建迭代数<input name="iterations" type="number" value="3000" min="1" max="1000000" required></label>
         <label data-modes="bag images video" data-training>每 N 帧留出一帧<input name="holdout" type="number" value="5" min="2" max="1000000" required></label>
         <label class="full" data-modes="bag images video" data-training>重建分辨率（长边上限）
           <select name="longEdge">
             <option value="518" selected>518 px · 快速</option>
             <option value="896">896 px · 清晰</option>
             <option value="1280">1280 px · 高细节</option>
-          </select>
-        </label>
-        <label class="full" data-modes="bag images video" data-training>Difix 后处理
-          <select name="difix">
-            <option value="none">关闭</option>
-            <option value="full">整帧修复</option>
-            <option value="selected">选区修复</option>
-            <option value="both">两种都生成</option>
           </select>
         </label>
       </div>

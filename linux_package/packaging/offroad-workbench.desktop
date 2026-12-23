@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Offroad-Workbench
+Name[zh_CN]=Offroad-Workbench 场景重建工作台
+Comment=Vehicle-based 3D scene capture, reconstruction and visualization
+Comment[zh_CN]=车载三维场景采集、重建与可视化
+Exec=offroad-workbench
+Icon=offroad-workbench
+Terminal=false
+Categories=Science;
+StartupNotify=true
+StartupWMClass=io.github.Trveen.OffroadWorkbench
+Keywords=3D;Gaussian;Reconstruction;ROS;VGGT;

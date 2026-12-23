@@ -10,16 +10,29 @@ const modes = {
   acceptance: "历史验收", bag: "ROS 2 录包", images: "图像序列", video: "视频文件", record: "相机录制",
 };
 const stages = [
-  ["source", "输入与回放"], ["prepare", "图像预处理"], ["vggt", "VGGT 初始化"],
-  ["train", "FastGS 训练"], ["render", "训练视角渲染"], ["evaluate", "留出视角评测"],
+  ["source", "输入与回放"], ["prepare", "图像预处理"], ["vggt", "几何初始化"], ["heatmaps", "SDS-GS 热力图"],
+  ["train", "高斯训练"], ["render", "训练视角渲染"], ["evaluate", "留出视角评测"],
   ["difix", "Difix 修复"], ["difix3d", "Difix 三维优化"],
 ];
 const repairLabels = { full: "整帧", selected: "选区" };
+let algorithmCatalog;
+const algorithmNames = {
+  vggt: "VGGT", colmap: "COLMAP", fastgs: "FastGS", "3dgs": "3DGS", "sds-gs": "FastGS + SDS-GS",
+  none: "不修复", full: "Difix 整帧", selected: "Difix 选区", both: "Difix 整帧 + 选区", difix3d: "Difix3D"
+};
+function algorithmsFor(data) {
+  return {preprocessing: "vggt", reconstruction: "fastgs", repair: data.difix || "none",
+    ...data.pipeline, ...data.algorithms};
+}
+function geometryName(data) { return algorithmNames[algorithmsFor(data).preprocessing] || "几何"; }
+function reconstructionName(data) { return algorithmNames[algorithmsFor(data).reconstruction] || "重建"; }
+
 const integer = new Intl.NumberFormat("zh-CN");
 const svgNS = "http://www.w3.org/2000/svg";
 const dialog = byId("job-dialog");
 const form = byId("job-form");
 let selected = "";
+let initialProject = new URLSearchParams(location.search).get("project");
 let project = null;
 let active = "";
 let selectionVersion = 0;
@@ -104,7 +117,9 @@ function renderList(projects) {
 
 function updateState(data) {
   byId("project-title").textContent = data.title;
-  byId("project-source").textContent = modes[data.mode];
+  const chosen = algorithmsFor(data);
+  byId("project-source").textContent = data.source_only ? modes[data.mode]
+    : [modes[data.mode], geometryName(data), reconstructionName(data), algorithmNames[chosen.repair]].filter(Boolean).join(" · ");
   byId("task-date").textContent = data.created.slice(0, 19).replace("T", " ");
   const badge = byId("project-state");
   badge.textContent = states[data.state];
@@ -144,11 +159,13 @@ function updatePipeline(data) {
   const list = byId("steps");
   const sourceName = { record: "录制图像与标定", bag: "ROS 2 回放与抽帧", images: "读取图像与时间戳", video: "视频抽帧" }[data.mode];
   const counts = data.metrics.training_frames + data.metrics.heldout_frames;
-  const hasDifix = (data.difix && data.difix !== "none") || Boolean(data.repair?.mode);
+  const chosen = algorithmsFor(data);
+  const hasDifix = ["full", "selected", "both"].includes(chosen.repair) || Boolean(data.repair?.mode);
   const difix = data.repair || {};
   const refine = data.refinement || {};
   const visibleStages = stages.filter(([key]) =>
-    (key !== "difix" || hasDifix) && (key !== "difix3d" || Boolean(refine.run)));
+    (key !== "heatmaps" || chosen.reconstruction === "sds-gs") &&
+    (key !== "difix" || hasDifix) && (key !== "difix3d" || chosen.repair === "difix3d" || Boolean(refine.run)));
   const current = visibleStages.findIndex(([key]) => key === data.stage);
   list.style.setProperty("--stage-columns", visibleStages.length);
   const progress = data.iteration.length === 2 && data.iteration[1] ? Math.floor(data.iteration[0] * 100 / data.iteration[1]) : null;
@@ -158,9 +175,13 @@ function updatePipeline(data) {
         : data.live?.input_count ? `${data.live.input_count} 帧训练图像` : data.source_only ? "仅处理输入" : "";
   const sizes = data.image_sizes || {};
   const resolutions = sizes.source && sizes.vggt && sizes.render
-    ? [`输入 ${describeSize(sizes.source)}`, `VGGT ${describeSize(sizes.vggt)}`, `重建 ${describeSize(sizes.render)}`]
+    ? [`输入 ${describeSize(sizes.source)}`, `${geometryName(data)} ${describeSize(sizes.vggt)}`, `重建 ${describeSize(sizes.render)}`]
     : [];
-  byId("pipeline-info").textContent = [frameInfo, ...resolutions].filter(Boolean).join(" · ");
+  const initialization = data.pipeline?.initialization;
+  const registered = initialization && chosen.preprocessing === "colmap"
+    ? "COLMAP " + initialization.registered + "/" + initialization.input_views + (initialization.profile === "guided" ? " · 稳健重试通过" : "")
+    : "";
+  byId("pipeline-info").textContent = [frameInfo, ...resolutions, registered].filter(Boolean).join(" · ");
   list.replaceChildren(...visibleStages.map(([key, label], index) => {
     const entry = element("li", undefined, "step");
     let detail = "等待";
@@ -193,7 +214,10 @@ function updatePipeline(data) {
     button.setAttribute("aria-pressed", String((logStage || defaultLog(data)) === key));
     button.append(element("span", mark, "step-mark"));
     const text = element("span");
-    text.append(element("strong", key === "source" && sourceName ? sourceName : label), element("small", detail));
+    const stageLabel = key === "source" && sourceName ? sourceName :
+      key === "vggt" ? geometryName(data) + " 初始化" :
+      key === "train" ? reconstructionName(data) + " 训练" : label;
+    text.append(element("strong", stageLabel), element("small", detail));
     button.append(text);
     button.addEventListener("click", () => {
       logStage = key;
@@ -211,7 +235,7 @@ function updateStats(data) {
   const cells = [
     [data.timings.total === undefined && data.gpu_stats?.state === "running" ? "重建已用时" : "重建总耗时",
       (data.timings.total ?? data.gpu_stats?.elapsed_seconds)?.toFixed(2), "秒"],
-    ["FastGS 训练", data.timings.train?.toFixed(2), "秒"],
+    [reconstructionName(data) + " 训练", data.timings.train?.toFixed(2), "秒"],
     ["留出帧平均 PSNR", metrics.holdout_mean_psnr_db?.toFixed(2), "dB"],
     ["最终高斯数量", metrics.final_gaussians?.toLocaleString("zh-CN"), "个"],
   ];
@@ -247,8 +271,8 @@ function showFrame(data, index) {
   const variantPath = refined ? data.refinement.output + "/renders/" : "difix/" + comparisonVariant + "/";
   byId("reference-photo").src = asset(data.id, (repaired ? "holdout/renders/" : "holdout/gt/") + frame.image);
   byId("render-photo").src = asset(data.id, (repaired ? variantPath : "holdout/renders/") + frame.image);
-  byId("compare-left-label").textContent = repaired ? "FastGS 渲染" : "评测参考图";
-  byId("compare-right-label").textContent = repaired ? (refined ? "三维优化后" : "Difix " + repairLabels[comparisonVariant]) : "FastGS 渲染";
+  byId("compare-left-label").textContent = repaired ? reconstructionName(data) + " 渲染" : "评测参考图";
+  byId("compare-right-label").textContent = repaired ? (refined ? "三维优化后" : "Difix " + repairLabels[comparisonVariant]) : reconstructionName(data) + " 渲染";
   byId("reference-photo").alt = byId("compare-left-label").textContent;
   byId("render-photo").alt = byId("compare-right-label").textContent;
   const score = byId("frame-score");
@@ -278,8 +302,8 @@ function updateComparison(data) {
   const variant = byId("compare-variant");
   if (!modeKeys.includes(comparisonVariant)) comparisonVariant = "base";
   variant.hidden = !modeKeys.length;
-  variant.replaceChildren(new Option("评测参考 / FastGS", "base"), ...modeKeys.map(
-    (key) => new Option(key === "refined" ? "FastGS / 三维优化后" : "FastGS / Difix " + repairLabels[key], key),
+  variant.replaceChildren(new Option("评测参考 / " + reconstructionName(data), "base"), ...modeKeys.map(
+    (key) => new Option(key === "refined" ? reconstructionName(data) + " / 三维优化后" : reconstructionName(data) + " / Difix " + repairLabels[key], key),
   ));
   variant.value = comparisonVariant;
   byId("frame-list").replaceChildren(...frames.map((frame, index) => {
@@ -317,11 +341,11 @@ function showLiveFrame(data) {
     setPreviewImage("live-render", asset(data.id, "progress/" + (frame?.image || "initial.jpg")));
   }
   byId("live-left-label").textContent = frame ? "固定机位 · 参考原图" : "输入图像";
-  byId("live-right-label").textContent = frame ? "FastGS 中间渲染" : "VGGT 初始点云";
+  byId("live-right-label").textContent = frame ? reconstructionName(data) + " 中间渲染" : geometryName(data) + " 初始点云";
   byId("live-stage").textContent = frame ? `迭代 ${integer.format(frame.iteration)} / ${integer.format(live.total)}`
     : hasInit ? `${integer.format(live.initial)} 个初始点` : "输入阶段";
   byId("live-frame").textContent = frame ? `${integer.format(frame.gaussians)} 个高斯 · ${frame.elapsed_s.toFixed(1)} 秒`
-    : "VGGT 初始化";
+    : geometryName(data) + " 初始化";
   const slider = byId("live-timeline");
   slider.min = first;
   slider.max = Math.max(first, frames.length - 1);
@@ -402,7 +426,7 @@ function updateRefinement(data) {
   const running = data.stage === "difix3d" && data.state === "running";
   const report = refinement.report || {};
   const { phase, done, total } = refinement.progress || {};
-  const phaseText = { repair: "修复新视角", optimize: "优化高斯模型", evaluate: "评测新模型" }[phase];
+  const phaseText = { render: "渲染新视角", repair: "修复新视角", optimize: "优化高斯模型", evaluate: "评测新模型" }[phase];
   byId("refine-status").textContent = running ? (phaseText && total ? `${phaseText} ${done} / ${total}` : "准备三维优化")
     : refinement.error || (refinement.state === "cancelled" ? "本次优化已停止" : refinement.state === "interrupted" ? "本次优化已中断"
       : refinement.output ? "优化后模型已导出" : "用修复后的新视角继续优化已有模型");
@@ -418,7 +442,8 @@ function updateRefinement(data) {
   if (refinement.output) {
     metrics.textContent = `留出 PSNR ${report.base_mean_psnr_db.toFixed(2)} → ${report.mean_psnr_db.toFixed(2)} dB · ${report.views} 个新视角 / ${report.steps} 步`;
   }
-  byId("refine-viewer").hidden = !(refinement.output && data.sibr_available && data.state === "complete");
+  byId("refine-viewer").hidden = !(refinement.output && data.model && data.state === "complete");
+  byId("refine-sibr").hidden = !(refinement.output && data.sibr_available && data.state === "complete");
 }
 
 function graphic(tag, attrs) {
@@ -473,6 +498,7 @@ function updateOutputs(data) {
   if (data.trajectory_final) rows.push(["trajectory.csv", "相机轨迹 CSV"], ["trajectory.json", "完整相机参数"]);
   if (data.preview) rows.push(["preview.jpg", "并排预览 JPG"]);
   if (data.metrics.heldout_frames) rows.push(["metrics.json", "评测指标 JSON"]);
+  if (data.pipeline?.version) rows.push(["pipeline.json", "算法配置 JSON"]);
   if (Object.keys(data.repair?.modes || {}).length) rows.push(["difix/report.json", "Difix 修复指标 JSON"]);
   if (data.refinement?.output) {
     const { output, report } = data.refinement;
@@ -501,7 +527,7 @@ function updateOutputs(data) {
     content.unshift(replay);
   }
   if (data.sibr_available && data.state === "complete" && data.model) {
-    const launch = element("button", "在 SIBR 中查看 3D 场景 ↗", "button secondary viewer-button");
+    const launch = element("button", "SIBR 备用查看 ↗", "button secondary viewer-button");
     launch.type = "button";
     launch.addEventListener("click", async () => {
       launch.disabled = true;
@@ -517,6 +543,12 @@ function updateOutputs(data) {
     });
     content.unshift(launch);
   }
+  if (data.model && data.state === "complete") {
+    const launch = element("button", "打开内置三维查看器 ↗", "button primary model-viewer-button");
+    launch.type = "button";
+    launch.addEventListener("click", () => openModelViewer(data.id));
+    content.unshift(launch);
+  }
   if (!content.length) content.push(element("p", "任务生成的文件将在这里显示", "hint"));
   const path = element("p", data.path, "output-path");
   path.title = data.path;
@@ -525,7 +557,7 @@ function updateOutputs(data) {
 }
 
 function defaultLog(data) {
-  if (data.state !== "complete" || data.stage === "difix") return data.stage;
+  if (data.state !== "complete" || ["difix", "difix3d"].includes(data.stage)) return data.stage;
   return data.source_only ? "source" : "train";
 }
 
@@ -592,6 +624,15 @@ async function refresh() {
     canArchive = Array.isArray(data.archived);
     const archived = canArchive ? data.archived : [];
     if (showArchived && !archived.length) showArchived = false;
+    if (initialProject) {
+      if (archived.some(item => item.id === initialProject)) {
+        showArchived = true;
+        selected = initialProject;
+      } else if (data.projects.some(item => item.id === initialProject)) {
+        selected = initialProject;
+      }
+      initialProject = null;
+    }
     const visible = showArchived ? archived : data.projects;
     const label = showArchived ? "已移除记录" : "重建记录";
     byId("record-list-label").textContent = label;
@@ -619,15 +660,58 @@ async function refresh() {
   }
 }
 
+async function loadAlgorithms() {
+  try {
+    algorithmCatalog = await request("/api/algorithms");
+    for (const name of ["preprocessing", "reconstruction", "repair"]) {
+      const select = form.elements[name];
+      const selected = select.value;
+      const fallback = {preprocessing:"vggt", reconstruction:"fastgs", repair:"none"}[name];
+      select.replaceChildren(...algorithmCatalog[name].map(item => {
+        const option = new Option(item.name + (item.available ? "" : " · 环境未就绪"), item.id, item.id === fallback);
+        option.disabled = !item.available;
+        option.title = item.available ? item.description : item.missing.join("；");
+        return option;
+      }));
+      const available = [...select.options].filter(option => !option.disabled);
+      select.value = available.some(option => option.value === selected) ? selected
+        : available.some(option => option.value === fallback) ? fallback : available[0]?.value || "";
+    }
+    changeMode();
+  } catch (error) {
+    byId("algorithm-summary").textContent = "算法环境检查失败：" + error.message;
+  }
+}
+
+function updateAlgorithmSummary(visible) {
+  const summary = byId("algorithm-summary");
+  summary.hidden = !visible;
+  byId("algorithm-config").hidden = !visible;
+  if (!visible) return;
+  const ids = ["preprocessing", "reconstruction", "repair"];
+  const chosen = ids.map(key => form.elements[key].value);
+  if (!algorithmCatalog) {
+    summary.textContent = "正在检查算法运行环境…";
+    return;
+  }
+  const selected = ids.map((key, index) => algorithmCatalog[key].find(item => item.id === chosen[index]));
+  const unavailable = selected.find(item => !item?.available);
+  summary.textContent = unavailable ? "所选算法环境未就绪" : selected.map(item => item.name).join(" → ");
+  summary.title = selected.map(item => item?.description || "").join("\n");
+}
+
 function changeMode() {
   const data = new FormData(form);
   const mode = data.get("mode");
   const exportOnly = form.elements.sourceOnly.checked && ["bag", "video"].includes(mode);
   form.querySelectorAll("[data-modes]").forEach((label) => {
-    const visible = label.dataset.modes.split(" ").includes(mode) && !(label.hasAttribute("data-training") && exportOnly);
+    const visible = label.dataset.modes.split(" ").includes(mode) && !(label.hasAttribute("data-training") && exportOnly)
+      && (!label.dataset.algorithm || label.dataset.algorithm === form.elements.preprocessing.value)
+      && (!label.dataset.repair || label.dataset.repair === form.elements.repair.value);
     label.hidden = !visible;
     label.querySelector("input, select").disabled = !visible;
   });
+  updateAlgorithmSummary(mode !== "record" && !exportOnly);
   const hints = {
     bag: "路径在本机。旧录包如果没有 CameraInfo，请选填对应的标定文件。",
     images: "CSV 需要 filename 和 timestamp_ns 两列。输出会保存到工作台的任务目录。",
@@ -648,6 +732,7 @@ function openDialog() {
   byId("form-error").hidden = true;
   changeMode();
   dialog.showModal();
+  loadAlgorithms();
 }
 byId("new-job").addEventListener("click", openDialog);
 byId("toggle-archive").addEventListener("click", () => {
@@ -781,7 +866,12 @@ byId("refine-form").addEventListener("submit", async (event) => {
     button.disabled = Boolean(active);
   }
 });
-byId("refine-viewer").addEventListener("click", async (event) => {
+function openModelViewer(id, mode = "base") {
+  location.assign("/viewer?" + new URLSearchParams({project: id, mode}));
+}
+
+byId("refine-viewer").addEventListener("click", () => openModelViewer(project.id, "refined"));
+byId("refine-sibr").addEventListener("click", async (event) => {
   const button = event.currentTarget;
   button.disabled = true;
   try {

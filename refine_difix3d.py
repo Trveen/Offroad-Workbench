@@ -1,20 +1,21 @@
 """Distill Difix-corrected intermediate views into a copy of a FastGS model."""
 from argparse import ArgumentParser, Namespace
-import ast
 from functools import lru_cache
 import json
 import math
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 from time import perf_counter
 
 import numpy as np
 from PIL import Image
-from scipy.spatial.transform import Rotation, Slerp
 import torch
 
-from offline_fastgs import FASTGS
+from gaussian_backend import GaussianRenderer, model_config
+from pipeline_algorithms import RECONSTRUCTORS, reconstruction_for
+from workbench_config import DIFIX_PYTHON
 from reconstruction_progress import publish_json
 from repair_difix import blend_selected, repair_tools
 
@@ -23,14 +24,8 @@ def read_json(path):
     return json.loads(path.read_text())
 
 
-def model_config(path):
-    value = ast.parse(path.read_text().strip(), mode="eval").body
-    if not isinstance(value, ast.Call) or not isinstance(value.func, ast.Name) or value.func.id != "Namespace" or value.args:
-        raise ValueError("Expected a FastGS Namespace in cfg_args")
-    return {item.arg: ast.literal_eval(item.value) for item in value.keywords if item.arg}
-
-
 def pseudo_cameras(training, excluded, count):
+    from scipy.spatial.transform import Rotation, Slerp
     times = [row["timestamp_ns"] for row in training]
     excluded = set(excluded) | set(times)
     candidates = []
@@ -63,67 +58,29 @@ def pseudo_cameras(training, excluded, count):
     return [{**candidates[i], "image": f"view_{index:03}.png"} for index, i in enumerate(indexes, start=1)]
 
 
-class RenderModel:
-    def __init__(self, ply, width, height, config):
-        sys.path.insert(0, str(FASTGS))
-        from arguments import OptimizationParams, PipelineParams
-        from gaussian_renderer import GaussianModel, render_fastgs
-        from scene.cameras import MiniCam
-        from utils.graphics_utils import getProjectionMatrix
-
-        parser = ArgumentParser(add_help=False)
-        pipeline, optimization = PipelineParams(parser), OptimizationParams(parser)
-        parsed = parser.parse_args([])
-        self.pipeline, self.multiplier = pipeline.extract(parsed), optimization.extract(parsed).mult
-        self.renderer = render_fastgs
-        self.camera_type, self.projection = MiniCam, getProjectionMatrix
-        self.width, self.height = width, height
-        self.cloud = GaussianModel(config["sh_degree"], optimizer_type="default")
-        self.cloud.load_ply(str(ply))
-        if not len(self.cloud.get_xyz):
-            raise ValueError("The input Gaussian model is empty")
-        color = 1.0 if config.get("white_background") else 0.0
-        self.background = torch.full((3,), color, device="cuda")
-
-    def camera(self, row):
-        width, height = self.width, self.height
-        view = torch.eye(4, device="cuda")
-        view[:3, :] = torch.as_tensor(row["world_to_camera"], device="cuda")
-        transform = view.T.contiguous()
-        intrinsics = row["intrinsics"]
-        fovx, fovy = 2 * math.atan(width / (2 * intrinsics[0][0])), 2 * math.atan(height / (2 * intrinsics[1][1]))
-        projection = self.projection(0.01, 100.0, fovx, fovy).T.cuda()
-        return self.camera_type(width, height, fovy, fovx, 0.01, 100.0, transform, transform @ projection)
-
-    def render(self, camera):
-        return self.renderer(camera, self.cloud, self.pipeline, self.background, self.multiplier)["render"]
-
-    @torch.no_grad()
-    def image(self, row):
-        pixels = self.render(self.camera(row)).clamp(0, 1).mul(255).round().byte().permute(1, 2, 0).cpu().numpy()
-        return Image.fromarray(pixels)
-
-
-def make_targets(renderer, pseudo, images, out, mode):
-    raw, fixed = out / "pseudo/raw", out / "pseudo/repaired"
+def render_pseudo(renderer, pseudo, out):
+    raw = out / "pseudo/raw"
     raw.mkdir(parents=True)
-    fixed.mkdir()
     publish_json(out / "pseudo/cameras.json", pseudo)
+    for index, row in enumerate(pseudo, start=1):
+        renderer.image(row).save(raw / row["image"])
+        progress(out, "render", index, len(pseudo))
+
+
+def make_targets(pseudo, images, out, mode):
+    raw, fixed = out / "pseudo/raw", out / "pseudo/repaired"
+    fixed.mkdir()
     progress(out, "repair", 0, len(pseudo))
     load_pipeline, fix, soft_mask = repair_tools()
     pipe = load_pipeline()
     for index, row in enumerate(pseudo, start=1):
-        before = renderer.image(row)
-        with Image.open(images / row["reference"]) as source:
-            guide = source.convert("RGB")
+        with Image.open(raw / row["image"]) as image, Image.open(images / row["reference"]) as source:
+            before, guide = image.convert("RGB"), source.convert("RGB")
         after = fix(pipe, before, guide)
         if mode == "selected":
             after = blend_selected(before, after, guide, soft_mask)
-        before.save(raw / row["image"])
         after.save(fixed / row["image"])
         progress(out, "repair", index, len(pseudo))
-    del pipe
-    torch.cuda.empty_cache()
     return fixed
 
 
@@ -189,35 +146,66 @@ def evaluate(renderer, heldout, run, out, base_metrics):
     return scores
 
 
-def run_refinement(run, out, ply, mode, views, steps):
-    started = perf_counter()
-    base_model = run / "model"
-    config = model_config(base_model / "cfg_args")
-    width, height = read_json(run / "inputs.json")["size"]
+def refinement_inputs(run):
     trajectory = read_json(run / "trajectory.json")["cameras"]
     training = sorted((row for row in trajectory if row["split"] == "train"), key=lambda row: row["timestamp_ns"])
     heldout = [row for row in trajectory if row["split"] == "holdout"]
     if not training or not heldout:
         raise ValueError("Need training cameras and a separate holdout set")
-    pseudo = pseudo_cameras(training, [row["timestamp_ns"] for row in heldout], views)
-    renderer = RenderModel(ply, width, height, config)
+    return training, heldout
+
+
+def run_phase(run, out, ply, mode, views, steps, phase):
+    started = perf_counter()
     images = run / "scene/images"
-    fixed = make_targets(renderer, pseudo, images, out, mode)
+    if phase == "repair":
+        make_targets(read_json(out / "pseudo/cameras.json"), images, out, mode)
+        return
+    base_model = run / "model"
+    config = model_config(base_model / "cfg_args")
+    width, height = read_json(run / "inputs.json")["size"]
+    training, heldout = refinement_inputs(run)
+    renderer = GaussianRenderer(ply, width, height, config, reconstruction_for(run))
+    if phase == "render":
+        pseudo = read_json(out / "pseudo/cameras.json")
+        render_pseudo(renderer, pseudo, out)
+        return
+    pseudo = read_json(out / "pseudo/cameras.json")
+    fixed = out / "pseudo/repaired"
     optimize(renderer, training, pseudo, images, fixed, out, steps)
     scores = evaluate(renderer, heldout, run, out, read_json(run / "metrics.json"))
     destination = out / "model"
     cloud = destination / "point_cloud" / f"iteration_{steps}" / "point_cloud.ply"
+    cloud.parent.mkdir(parents=True, exist_ok=True)
     renderer.cloud.save_ply(str(cloud))
-    for filename in ("cameras.json", "input.ply"):
-        shutil.copyfile(base_model / filename, destination / filename)
+    for filename in ("cameras.json", "input.ply", "exposure.json"):
+        if (base_model / filename).is_file():
+            shutil.copyfile(base_model / filename, destination / filename)
     config["model_path"] = str(destination)
     (destination / "cfg_args").write_text(str(Namespace(**config)) + "\n")
     publish_json(out / "report.json", {
         "mode": mode, "views": len(pseudo), "steps": steps, "wall_s": perf_counter() - started,
         "base_mean_psnr_db": float(np.mean([row["base_psnr_db"] for row in scores])),
         "mean_psnr_db": float(np.mean([row["psnr_db"] for row in scores])),
-        "frames": scores, "model": str(cloud.relative_to(out)),
+        "frames": scores, "model": str(cloud.relative_to(out)), "reconstruction": reconstruction_for(run),
     })
+
+
+def run_refinement(run, out, ply, mode, views, steps):
+    """Separate the renderer and diffusion runtimes so each uses its own environment."""
+    started = perf_counter()
+    backend = RECONSTRUCTORS[reconstruction_for(run)]
+    training, heldout = refinement_inputs(run)
+    pseudo = pseudo_cameras(training, [row["timestamp_ns"] for row in heldout], views)
+    (out / "pseudo").mkdir(exist_ok=True)
+    publish_json(out / "pseudo/cameras.json", pseudo)
+    args = [str(Path(__file__).resolve()), str(run), str(out), "--base-ply", str(ply),
+            "--mode", mode, "--views", str(views), "--steps", str(steps)]
+    for phase, python in (("render", backend.python), ("repair", DIFIX_PYTHON), ("optimize", backend.python)):
+        subprocess.run([str(python), *args, "--phase", phase], check=True)
+    report = read_json(out / "report.json")
+    report["wall_s"] = perf_counter() - started
+    publish_json(out / "report.json", report)
 
 
 def main():
@@ -228,11 +216,15 @@ def main():
     parser.add_argument("--mode", choices=("full", "selected"), default="selected")
     parser.add_argument("--views", type=int, default=12)
     parser.add_argument("--steps", type=int, default=600)
+    parser.add_argument("--phase", choices=("render", "repair", "optimize"), help= "Internal worker phase")
     args = parser.parse_args()
     if not 2 <= args.views <= 32 or not 3 <= args.steps <= 3000:
         parser.error("Expected 2–32 pseudo views and 3–3000 optimization steps")
     args.output.mkdir(parents=True, exist_ok=True)
-    run_refinement(args.run, args.output, args.base_ply, args.mode, args.views, args.steps)
+    if args.phase:
+        run_phase(args.run, args.output, args.base_ply, args.mode, args.views, args.steps, args.phase)
+    else:
+        run_refinement(args.run, args.output, args.base_ply, args.mode, args.views, args.steps)
 
 
 if __name__ == "__main__":

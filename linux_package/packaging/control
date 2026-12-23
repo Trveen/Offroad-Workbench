@@ -1,0 +1,13 @@
+Package: offroad-workbench
+Version: 1.1.0-3
+Section: science
+Priority: optional
+Architecture: all
+Maintainer: Offroad-Workbench Project
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1 | gir1.2-webkit2-4.0, xdg-utils
+Recommends: python3-opencv, python3-numpy, python3-yaml, fonts-noto-cjk
+Homepage: https://github.com/Trveen/Offroad-Workbench
+Description: Vehicle-based 3D scene capture, reconstruction and visualization
+ Local Linux desktop application with an embedded workbench for image
+ capture, recording, modular scene reconstruction, evaluation and visualization.
+ GPU frameworks, ROS 2, models and optional viewers are managed separately.

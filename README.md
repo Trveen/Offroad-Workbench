@@ -1,4 +1,4 @@
-# Offroad Workbench
+# Offroad Workbench V1.1
 
 基于 VGGT、FastGS 和 Difix 的场景重建工作台，包含巴哈车载 EBP002 左 RGB 实时采集与选段功能。支持图像、视频和 ROS 2 录包输入，展示训练过程、渲染结果、相机轨迹与留出评测，也支持 Difix 图像修复及三维优化。
 
@@ -6,6 +6,20 @@
 - [巴哈车端采集与本机部署](reconstruction_ui/BAHA.md)
 - [从空目录安装及复现](SETUP.md)
 - [离线重建和 ROS 2 回放](OFFLINE_REPLAY.md)
+
+## V1.1 多算法重建
+
+在新建任务时，可独立选择几何初始化、三维重建和修复算法。工作台会检查各自的运行环境，并保存实际使用的算法与参数。
+
+| 模块 | 当前实现 |
+|---|---|
+| 预处理 | VGGT、COLMAP（CPU SfM） |
+| 重建 | FastGS、IPC2 3DGS、FastGS + SDS-GS |
+| 修复 | 不修复、Difix 整帧、Difix 选区、两者对比、Difix3D 三维优化 |
+
+[模块接口、环境配置与验证说明](MODULAR_PIPELINE.md)。
+
+完成重建后可使用内置 Spark + Three.js 三维模型查看器，支持原始/优化模型切换、同步视角对比、相机轨迹和截图。
 
 ## 启动工作台
 

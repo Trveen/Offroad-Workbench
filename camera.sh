@@ -1,7 +1,9 @@
 #!/bin/bash
 set -e
 base_dir=$(cd "$(dirname "$0")" && pwd)
-exec 9>"$base_dir/.camera-start.lock"
+state_dir="${WORKBENCH_STATE_DIR:-$base_dir}"
+mkdir -p "$state_dir"
+exec 9>"$state_dir/.camera-start.lock"
 flock -n 9 || { echo "四目采集服务已经在启动或运行"; exit 0; }
 cd "$base_dir/reconstruction_ui"
 export PATH=/usr/bin:/bin:/usr/local/bin

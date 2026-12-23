@@ -6,7 +6,8 @@ usage() {
 Usage: dash reconstruct_fastgs.sh [new-output-directory]
        dash reconstruct_fastgs.sh --images DIR --timestamps CSV --output DIR
                                   [--calibration FILE] [--holdout-every N] [--iterations N]
-                                  [--long-edge 518|896|1280] [--live-preview] [--acceptance-20261201]
+                                  [--long-edge 518|896|1280] [--preprocessing vggt|colmap]
+                                  [--reconstruction fastgs|3dgs|sds-gs] [--live-preview] [--acceptance-20261201]
 
 With no input options, reconstructs 01-daylight-tight-turn at 1.5 fps (30 frames).
 In that mode the default output is runs/fastgs/YYYYMMDD-HHMMSS beside this script.
@@ -27,7 +28,7 @@ job_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 config="$job_dir/workbench_config.py"
 
 case "${1:-}" in
-    --images|--timestamps|--output|--calibration|--holdout-every|--iterations|--long-edge|--live-preview|--acceptance-20261201)
+    --images|--timestamps|--output|--calibration|--holdout-every|--iterations|--long-edge|--live-preview|--acceptance-20261201|--preprocessing|--reconstruction|--colmap-matching)
         vggt_python=$(python3 "$config" vggt-python)
         [ -x "$vggt_python" ] || fail "VGGT Python not found: $vggt_python. See SETUP.md."
         exec "$vggt_python" "$job_dir/offline_fastgs.py" "$@"

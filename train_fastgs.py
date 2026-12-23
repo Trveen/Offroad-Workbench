@@ -14,9 +14,9 @@ TIMED_TRAINER = Path(__file__).resolve().parent / "third_party/fastgs/train_time
 REPORT_ITERATIONS = (7_000, 30_000)
 
 
-def main(repository=FASTGS_REPO, method="FastGS", configure_camera=None):
+def main(repository=FASTGS_REPO, method="FastGS", configure_camera=None, trainer=TIMED_TRAINER):
     sys.path.insert(0, str(repository))
-    spec = spec_from_file_location("fastgs_timed", TIMED_TRAINER)
+    spec = spec_from_file_location("fastgs_timed", trainer)
     fastgs = module_from_spec(spec)
     spec.loader.exec_module(fastgs)
 
@@ -61,7 +61,7 @@ def main(repository=FASTGS_REPO, method="FastGS", configure_camera=None):
     fastgs.training(
         dataset, optimization, pipeline,
         testing_iterations=REPORT_ITERATIONS,
-        saving_iterations=sorted({*REPORT_ITERATIONS, optimization.iterations}),
+        saving_iterations=sorted({iteration for iteration in (*REPORT_ITERATIONS, optimization.iterations) if iteration <= optimization.iterations}),
         checkpoint_iterations=(),
         checkpoint=None,
         debug_from=-1,

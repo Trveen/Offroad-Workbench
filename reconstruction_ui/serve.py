@@ -22,11 +22,12 @@ import webbrowser
 UI = Path(__file__).resolve().parent
 ROOT = UI.parent
 sys.path.insert(0, str(ROOT))
-from workbench_config import DIFIX_PYTHON, DIFIX_WEIGHTS, ROS_SETUP, SIBR, VGGT_PYTHON
+from workbench_config import ROS_SETUP, SIBR, VGGT_PYTHON
+from pipeline_algorithms import RECONSTRUCTORS, REPAIRS, catalog, reconstruction_for, selection
+from pipeline_repair import IMAGE_REPAIR_MODES, image_repair_command, refinement_command, repair_available
 
-DIFIX_MODEL_INDEX = DIFIX_WEIGHTS / "model_index.json"
-DIFIX_MODES = {"full", "selected", "both"}
-STAGES = ("source", "prepare", "vggt", "train", "render", "evaluate", "difix", "difix3d")
+DIFIX_MODES = IMAGE_REPAIR_MODES
+STAGES = ("source", "prepare", "vggt", "heatmaps", "train", "render", "evaluate", "difix", "difix3d")
 SCENES = {
     "01-daylight-tight-turn": "白天急转弯",
     "02-sunset-puddle-turn": "黄昏积水",
@@ -38,10 +39,16 @@ STATIC = {
     "/baha.js": ("baha.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/viewer": ("viewer.html", "text/html; charset=utf-8"),
+    "/viewer.css": ("viewer.css", "text/css; charset=utf-8"),
+    "/viewer.js": ("viewer.js", "text/javascript; charset=utf-8"),
 }
+for vendor in ("three.module.min.js", "three.core.min.js", "spark.module.min.js",
+               "controls/OrbitControls.js", "postprocessing/Pass.js"):
+    STATIC["/viewer_vendor/" + vendor] = ("viewer_vendor/" + vendor, "text/javascript; charset=utf-8")
 ASSET_RE = re.compile(
     r"(?:holdout/(?:gt|renders)/frame_\d+\.png|model/point_cloud/iteration_\d+/point_cloud\.ply"
-    r"|preview\.jpg|trajectory\.(?:csv|json)|metrics\.json|timings\.json"
+    r"|preview\.jpg|trajectory\.(?:csv|json)|metrics\.json|timings\.json|pipeline\.json"
     r"|scene/images/frame_\d+\.png|progress/(?:initial|train_\d+)\.jpg"
     r"|difix/(?:(?:full|selected)/frame_\d+\.png|report\.json)"
     r"|difix3d/\d{8}-\d{6}/(?:model/point_cloud/iteration_\d+/point_cloud\.ply|report\.json|renders/frame_\d+\.png)"
@@ -177,7 +184,7 @@ def topic(data, key):
 
 
 def difix_available():
-    return DIFIX_MODEL_INDEX.is_file() and DIFIX_PYTHON.is_file()
+    return repair_available()
 
 
 def desktop_env():
@@ -211,12 +218,31 @@ def check_repair_mode(mode):
         raise ValidationError("本机缺少 Difix 运行环境或权重")
 
 
+def pipeline_selection(data):
+    try:
+        return selection(data.get("preprocessing", "vggt"), data.get("reconstruction", "fastgs"),
+                         data.get("repair", data.get("difix", "none")))
+    except ValueError as error:
+        raise ValidationError(str(error)) from error
+
+
+def refinement_options(data):
+    mode = data.get("mode", "selected")
+    if mode not in ("full", "selected"):
+        raise ValidationError("请选择整帧或选区修复")
+    if not difix_available():
+        raise ValidationError("本机缺少 Difix 运行环境或权重")
+    steps = int(number({**{"steps": 600}, **data}, "steps", 3, 3000, integer=True))
+    views = int(number({**{"views": 12}, **data}, "views", 2, 32, integer=True))
+    return {"mode": mode, "steps": steps, "views": views}
+
+
 def make_plan(data, folder):
     mode = data.get("mode")
     if not isinstance(mode, str) or mode not in MODES:
         raise ValidationError("请选择输入方式")
     if mode in {"bag", "record"} and not ROS_SETUP.is_file():
-        raise ValidationError("未找到 ROS 2 Jazzy")
+        raise ValidationError(f"未找到 ROS 2 启动脚本：{ROS_SETUP}")
     output = folder / "result"
     source = folder / "source"
     if mode == "record":
@@ -263,8 +289,14 @@ def make_plan(data, folder):
     long_edge = str(data.get("longEdge", "896"))
     if long_edge not in {"518", "896", "1280"}:
         raise ValidationError("请选择有效的重建分辨率")
+    selected = pipeline_selection(data)
+    matching = data.get("colmapMatching", "auto")
+    if matching not in ("auto", "exhaustive", "sequential"):
+        raise ValidationError("请选择有效的 COLMAP 特征匹配方式")
     command = [
         "dash", ROOT / "reconstruct_fastgs.sh", "--images", images, "--timestamps", timestamps,
+        "--preprocessing", selected["preprocessing"], "--reconstruction", selected["reconstruction"],
+        "--colmap-matching", matching,
         "--output", output, "--iterations", number(data, "iterations", 1, 1000000, integer=True),
         "--holdout-every", number(data, "holdout", 2, 1000000, integer=True),
         "--long-edge", long_edge, "--live-preview",
@@ -339,15 +371,19 @@ class Console:
                 folder = self.runs / stamp.strftime("%Y%m%d-%H%M%S")
             identifier = folder.name
             plan, output = make_plan(data, folder)
-            repair_mode = data.get("difix", "none") if output.name == "result" else "none"
-            if repair_mode != "none":
-                check_repair_mode(repair_mode)
+            algorithms = pipeline_selection(data) if output.name == "result" else {}
+            repair_mode = algorithms.get("repair", "none")
+            options = refinement_options({
+                "mode": data.get("refineMode", "selected"),
+                "steps": data.get("refineSteps", 600), "views": data.get("refineViews", 12),
+            }) if repair_mode == "difix3d" else {}
             folder.mkdir()
             job = {
                 "id": identifier, "title": title, "mode": data["mode"], "state": "running",
                 "created": now.isoformat(), "output": str(output), "stage": plan[0][0],
                 "source_only": output.name in {"source", "bag"},
-                "difix": repair_mode,
+                "difix": repair_mode if repair_mode in IMAGE_REPAIR_MODES else "none",
+                "algorithms": algorithms, "repair_options": options,
             }
             if data["mode"] == "record":
                 job["image_topic"], job["info_topic"] = data["imageTopic"].strip(), data["infoTopic"].strip()
@@ -395,14 +431,30 @@ class Console:
                         if self.stop_requested and job["mode"] != "record":
                             break
                     if code:
-                        raise RuntimeError(f"命令退出码 {code}，详情见日志")
+                        failure = read_json(folder / "result/failure.json") if stage == "prepare" else {}
+                        if failure.get("stage") in STAGES:
+                            job["stage"] = failure["stage"]
+                        raise RuntimeError(failure.get("message") or f"命令退出码 {code}，详情见日志")
                     if job["mode"] == "record":
                         self.check_recording(folder, job)
                 job["state"] = "cancelled" if self.stop_requested and job["mode"] != "record" else "complete"
-                if job["state"] == "complete" and job.get("difix", "none") != "none":
-                    job["stage"] = "difix"
+                repair_mode = job.get("algorithms", {}).get("repair", job.get("difix", "none"))
+                pipeline_path = folder / "result/pipeline.json"
+                if job["state"] == "complete" and pipeline_path.is_file():
+                    save_json(pipeline_path, {**read_json(pipeline_path), "repair": repair_mode,
+                                             "repair_options": job.get("repair_options", {})})
+                if job["state"] == "complete" and repair_mode != "none":
+                    result = folder / "result"
+                    job["stage"] = "difix3d" if repair_mode == "difix3d" else "difix"
                     save_json(folder / "job.json", {**job, "state": "running"})
-                    self.repair_result(folder / "result", job["difix"])
+                    if repair_mode == "difix3d":
+                        refinement, command, status = self.prepare_refinement(result, **job["repair_options"])
+                        status = self.refine_result(refinement, command, status)
+                    else:
+                        status = self.repair_result(result, repair_mode)
+                    job["repair_state"] = status.get("state", "failed")
+                    if status.get("error"):
+                        job["error"] = "重建已完成；修复失败：" + status["error"]
         except Exception as error:
             job.update(state="failed", error=str(error))
         finally:
@@ -438,13 +490,24 @@ class Console:
             with self.lock:
                 self.active = self.process = self.repairing = self.repairing_stage = None
 
+    def prepare_refinement(self, result, mode, views, steps):
+        checkpoint = latest_checkpoint(result)
+        if not checkpoint or not (result / "trajectory.json").is_file():
+            raise ValidationError("此记录缺少高斯模型或相机位姿")
+        parent = result / "difix3d"
+        stamp = datetime.now().astimezone()
+        folder = parent / stamp.strftime("%Y%m%d-%H%M%S")
+        while folder.exists():
+            stamp += timedelta(seconds=1)
+            folder = parent / stamp.strftime("%Y%m%d-%H%M%S")
+        command = refinement_command(result, folder, checkpoint, mode, views, steps)
+        folder.mkdir(parents=True)
+        state = {"run": folder.name, "state": "running", "mode": mode}
+        save_json(parent / "state.json", state)
+        return folder, command, state
+
     def start_refinement(self, identifier, params):
-        mode = params.get("mode", "selected")
-        if mode not in ("full", "selected"):
-            raise ValidationError("请选择整帧或选区修复")
-        check_repair_mode(mode)
-        steps = number({**{"steps": 600}, **params}, "steps", 3, 3000, integer=True)
-        views = number({**{"views": 12}, **params}, "views", 2, 32, integer=True)
+        options = refinement_options(params)
         with self.lock:
             if self.active:
                 raise ValidationError("请等当前任务结束后再优化三维模型")
@@ -452,20 +515,9 @@ class Console:
             if project is None or identifier in self.archived:
                 raise ValidationError("请先选择一条已完成的重建记录")
             _, result, job = project
-            checkpoint = latest_checkpoint(result)
-            if job["state"] != "complete" or not checkpoint or not (result / "trajectory.json").is_file():
-                raise ValidationError("此记录缺少高斯模型或相机位姿")
-            parent = result / "difix3d"
-            stamp = datetime.now().astimezone()
-            folder = parent / stamp.strftime("%Y%m%d-%H%M%S")
-            while folder.exists():
-                stamp += timedelta(seconds=1)
-                folder = parent / stamp.strftime("%Y%m%d-%H%M%S")
-            folder.mkdir(parents=True)
-            state = {"run": folder.name, "state": "running", "mode": mode}
-            save_json(parent / "state.json", state)
-            command = [DIFIX_PYTHON, ROOT / "refine_difix3d.py", result, folder, "--base-ply", checkpoint,
-                       "--mode", mode, "--steps", steps, "--views", views]
+            if job["state"] != "complete":
+                raise ValidationError("请先完成重建任务")
+            folder, command, state = self.prepare_refinement(result, **options)
             self.active = self.repairing = identifier
             self.repairing_stage = "difix3d"
             self.stop_requested = False
@@ -474,14 +526,23 @@ class Console:
 
     def refine_existing(self, folder, command, state):
         try:
+            self.refine_result(folder, command, state)
+        finally:
+            with self.lock:
+                self.active = self.process = self.repairing = self.repairing_stage = None
+
+    def refine_result(self, folder, command, state):
+        try:
             with (folder / "refine.log").open("w") as output:
                 with self.lock:
                     if self.stop_requested:
-                        return
-                    process = self.launch_process(command, output)
-                code = process.wait()
-            if code and not self.stop_requested:
-                raise RuntimeError(f"Difix 三维优化退出码 {code}，详情见日志")
+                        state["state"] = "cancelled"
+                    else:
+                        process = self.launch_process(command, output)
+                if state["state"] != "cancelled":
+                    code = process.wait()
+                    if code and not self.stop_requested:
+                        raise RuntimeError(f"Difix 三维优化退出码 {code}，详情见日志")
             if not self.stop_requested:
                 report = read_json(folder / "report.json")
                 if not report.get("model") or not (folder / report["model"]).is_file():
@@ -494,8 +555,9 @@ class Console:
             with self.lock:
                 if self.stop_requested and state["state"] != "complete":
                     state["state"] = "cancelled"
-                self.active = self.process = self.repairing = self.repairing_stage = None
+                self.process = None
                 save_json(folder.parent / "state.json", state)
+        return state
 
     def repair_result(self, result, mode):
         state = {"mode": mode, "state": "running"}
@@ -508,8 +570,9 @@ class Console:
             with (result / "difix.log").open("w") as output:
                 with self.lock:
                     if self.stop_requested:
-                        return
-                    command = [DIFIX_PYTHON, ROOT / "repair_difix.py", result, "--mode", mode]
+                        state["state"] = "cancelled"
+                        return state
+                    command = image_repair_command(result, mode)
                     process = self.launch_process(command, output)
                 code = process.wait()
                 if code and not self.stop_requested:
@@ -523,6 +586,7 @@ class Console:
                 if self.stop_requested:
                     state["state"] = "cancelled"
                 save_json(state_path, state)
+        return state
 
     def check_recording(self, folder, job):
         import yaml
@@ -558,6 +622,7 @@ class Console:
         job["path"] = str(result) if job["mode"] == "acceptance" else job["output"]
         job["metrics"] = read_json(result / "metrics.json")
         job["timings"] = read_json(result / "timings.json")
+        job["pipeline"] = read_json(result / "pipeline.json")
         job["gpu_stats"] = read_json(folder / "gpu_stats.json")
         initial = read_json(result / "progress/initial.json")
         job["trajectory_final"] = (result / "trajectory.json").is_file()
@@ -592,6 +657,16 @@ class Console:
         if stage == "prepare":
             stage = next((x for x in reversed(STAGES[2:]) if (result / (x + ".log")).exists()), "prepare")
         job["stage"] = stage
+        if job["state"] == "failed" and stage == "vggt":
+            failure = read_json(result / "failure.json")
+            if failure.get("message"):
+                job["error"] = failure["message"]
+            else:
+                partial = re.search(r"COLMAP registered (\d+)/(\d+) training views", tail(result / "vggt.log"))
+                if partial:
+                    count, total = partial.groups()
+                    job["error"] = (f"COLMAP 相机注册不足：{count}/{total} 张训练图像成功注册。"
+                                    "请增加采样帧率、画面重叠，或尝试 VGGT 初始化。")
         iteration = re.findall(r"Training progress:[^\n\r]*?\|\s*(\d+)/(\d+)", tail(result / "train.log"))
         job["iteration"] = list(map(int, iteration[-1])) if iteration else []
         checkpoint = latest_checkpoint(result)
@@ -611,7 +686,9 @@ class Console:
         output = f"difix3d/{latest}" if report else None
         return {
             **state, "progress": progress, "report": report, "output": output,
-            "available": bool(checkpoint and job["trajectory_final"] and difix_available() and job["metrics"].get("heldout_frames")),
+            "available": bool(checkpoint and job["trajectory_final"] and difix_available() and
+                              reconstruction_for(result) in RECONSTRUCTORS and
+                              not RECONSTRUCTORS[reconstruction_for(result)].missing() and job["metrics"].get("heldout_frames")),
         }
 
     def open_viewer(self, project, refined=False):
@@ -678,11 +755,16 @@ class Handler(BaseHTTPRequestHandler):
         state = self.server.console
         if route in STATIC:
             name, mime = STATIC[route]
-            value = (UI / name).read_bytes().replace(b"__CONSOLE_TOKEN__", state.token.encode())
+            value = (UI / name).read_bytes()
+            if name == "index.html":
+                value = value.replace(b"__CONSOLE_TOKEN__", state.token.encode())
             self.send_bytes(value, mime)
             return
         if route == "/api/console-session":
             self.send_json({"token": state.token})
+            return
+        if route == "/api/algorithms":
+            self.send_json(catalog())
             return
         projects = state.projects()
         if route == "/api/projects":
